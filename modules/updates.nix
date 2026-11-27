@@ -6,7 +6,7 @@ let
     name = "nixos-user-settings";
     entry = ../apps/backend.py;
     files = [ ../apps/transactions.py ];
-    tools = with pkgs; [ coreutils nix polkit systemd ];
+    tools = with pkgs; [ coreutils curl nix openssl polkit procps systemd ];
   };
   gui = import ../apps/package.nix {
     inherit pkgs;
@@ -83,9 +83,10 @@ in {
     description = "Build and schedule a maintainer-tested NixOS release";
     after = [ "network-online.target" "nixos-user-settings.service" ];
     wants = [ "network-online.target" ];
-    unitConfig.ConditionPathExists = "/etc/nixos/releases/flake.lock";
     serviceConfig = {
       Type = "oneshot";
+      Nice = 15;
+      IOSchedulingClass = "idle";
       ExecStart = "${lib.getExe backend} automatic-update";
       UMask = "0077";
     };
@@ -93,8 +94,8 @@ in {
   systemd.timers.nixos-user-settings-auto = lib.mkIf prefs.automaticUpdates {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnCalendar = "daily";
-      RandomizedDelaySec = "2h";
+      OnCalendar = "hourly";
+      RandomizedDelaySec = "20m";
       Persistent = false;
     };
   };

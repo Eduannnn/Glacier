@@ -1,0 +1,42 @@
+# Build and verify the ISO
+
+Use x86-64 Linux with Nix, flakes enabled and 40 GiB of free storage. A native PC or SSH Linux builder is the fastest choice. A standard GitHub-hosted x64 runner can perform evaluation and unit tests. Its advertised 14 GB SSD makes a native self-hosted runner the practical choice for the full ISO job. The workflow builds only when invoked. [GitHub-hosted runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage)
+
+On Apple Silicon, use an existing native x86-64 Linux machine over SSH when you have access to one. A local UTM guest configured to **Emulate** x86-64 Linux can build the image without a remote service. Give it approximately 8 GiB of RAM and at least 40 GiB of virtual disk capacity. Use this guest as the build host and save the final ISO back to the Mac. An ARM Linux guest can evaluate x86-64 configurations with Nix. Building x86-64 Linux derivations there also requires a compatible Linux user-mode emulation setup or an x86-64 remote builder. macOS Nix can dispatch a Linux build to a remote builder with the correct system and features. [Nix distributed builds](https://nix.dev/manual/nix/latest/advanced-topics/distributed-builds.html) · [UTM emulation settings](https://docs.getutm.app/settings-qemu/system/)
+
+Run the checks and build from a clone of this repository on the Linux builder.
+
+```sh
+export NIX_CONFIG='experimental-features = nix-command flakes'
+python3 -m unittest discover -s tests -v
+
+for config in installed nvidia legacy; do
+  nix eval --raw ".#nixosConfigurations.$config.config.system.build.toplevel.drvPath"
+  printf '\n'
+done
+nix eval --raw .#packages.x86_64-linux.iso.drvPath
+nix build --out-link result-iso .#packages.x86_64-linux.iso
+(cd result-iso/iso && ls -lh *.iso)
+```
+
+Copy the ISO to the delivery directory before writing its SHA-256 file. Run both commands from that directory.
+
+```sh
+sha256sum nixos-*.iso > SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+On macOS, use `shasum -a 256 -c SHA256SUMS`. Nix uses its official cache by default. Valve's Steam bootstrap and some NVIDIA driver inputs can require downloads from their upstream publishers. Keep `flake.lock` committed. For a release update, test the new lock with the full system build, ISO build and disposable UEFI installation before staging or signing it.
+
+## Maintainer release channel
+
+For a local deployment, a maintainer can put a tested same-series lock at `/etc/nixos/releases/flake.lock`, owned by root. Once staged, **System Preferences → Updates and Recovery** offers it to the user. With automatic updates enabled, the scheduled task skips the update while Steam or Gamescope is running.
+
+An optional signed HTTPS channel lets the user check for new tested locks from the app. Provision root-owned `/etc/nixos/releases/channel.json` with `{"baseUrl":"https://your-release-host.example/stable/"}` and put the release signing public key in PEM format at `/etc/nixos/releases/public.pem`. Keep the Ed25519 private key on your release-signing host. Generate the raw detached signature, then publish it alongside the exact tested `flake.lock` at that base URL.
+
+```sh
+openssl pkeyutl -sign -rawin -inkey /secure/release-private.pem \
+  -in flake.lock -out flake.lock.sig
+```
+
+The backend verifies the signature before saving the lock and offers only revisions with a newer pin timestamp. This channel updates the nixpkgs pin for the deployed NixOS 26.05 release. A new release of this project's own application, module code or a new NixOS series requires a maintainer to deploy matching core files and test migration, including older generations. There is no published channel or bundled trust key for this project.

@@ -1,8 +1,6 @@
 boot_id="$(cat /proc/sys/kernel/random/boot_id)"
-state="${XDG_STATE_HOME:-$HOME/.local/state}/nixos-graphical-session"
-mkdir -m 700 -p "$state"
-state="$state/$boot_id"
-mkdir -m 700 -p "$state"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/nixos-graphical-session/$boot_id"
+(umask 077; mkdir -p "$state")
 mode="$SESSION_DEFAULT"
 if [[ -e "$state/desktop" ]]; then
     mode=desktop

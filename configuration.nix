@@ -14,7 +14,10 @@
   system.stateVersion = "26.05";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   nixpkgs.config.allowUnfreePredicate = pkg:
-    builtins.elem (lib.getName pkg) [ "steam" "steam-unwrapped" "steam-original" "steam-runtime" "nvidia-x11" "nvidia-settings" "nvidia-persistenced" ];
+    builtins.elem (lib.getName pkg) [
+      "steam" "steam-unwrapped" "steam-original" "steam-runtime"
+      "nvidia-x11" "nvidia-kernel-modules" "nvidia-settings" "nvidia-persistenced"
+    ];
   boot.loader.systemd-boot = {
     enable = true;
     configurationLimit = 12;

@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from preferences import decode, validate
 
@@ -73,6 +74,10 @@ def lock_revision(lock):
     return pinned["rev"]
 
 
+def release_epoch(lock):
+    return lock["nodes"]["nixpkgs"]["locked"]["lastModified"]
+
+
 def checked_system(path):
     value = str(path)
     if not SYSTEM_PATH.fullmatch(value) or not (path / "bin/switch-to-configuration").is_file():
@@ -92,6 +97,9 @@ class Store:
         self.status_file = root / "status.json"
         self.candidate_root = root / "candidate-system"
         self.staged_lock = core / "releases/flake.lock"
+        self.channel_config = core / "releases/channel.json"
+        self.channel_key = core / "releases/public.pem"
+        self.downloaded_lock = root / "available-release.json"
 
     @contextmanager
     def take_lock(self):
@@ -160,6 +168,41 @@ class Store:
                 defaults[name] = local.get(name, defaults[name])
         return defaults
 
+    def latest_release(self):
+        locks = [read_json(path) for path in (self.staged_lock, self.downloaded_lock) if path.is_file()]
+        for lock in locks:
+            lock_revision(lock)
+        return max(locks, key=release_epoch, default=None)
+
+    def check_release(self):
+        if not self.channel_config.is_file():
+            return
+        configured = read_json(self.channel_config)
+        if (not isinstance(configured, dict) or set(configured) != {"baseUrl"}
+                or not isinstance(configured["baseUrl"], str)):
+            raise ValueError("The configured release channel is invalid.")
+        base = urlsplit(configured["baseUrl"])
+        if base.scheme != "https" or not base.hostname or base.username or base.query or base.fragment:
+            raise ValueError("The release channel requires a plain HTTPS base address.")
+        self.status("checking", "Checking for a signed system release…")
+        with tempfile.TemporaryDirectory(prefix="release-", dir=self.root) as directory:
+            path = Path(directory)
+            for name in ("flake.lock", "flake.lock.sig"):
+                self.run(
+                    "curl", "--proto", "=https", "--fail", "--silent", "--show-error", "--max-time", "30",
+                    "--max-filesize", "65536", "--output", str(path / name),
+                    f"{base.geturl().rstrip('/')}/{name}",
+                )
+            self.run(
+                "openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(self.channel_key),
+                "-rawin", "-in", str(path / "flake.lock"), "-sigfile", str(path / "flake.lock.sig"),
+            )
+            new = read_json(path / "flake.lock")
+            lock_revision(new)
+            saved = read_json(self.downloaded_lock) if self.downloaded_lock.is_file() else None
+            if saved is None or release_epoch(new) > release_epoch(saved):
+                atomic_json(self.downloaded_lock, new)
+
     def view(self):
         active = self.active()
         entries = self.generations()
@@ -167,15 +210,15 @@ class Store:
         status = read_json(self.status_file) if self.status_file.exists() else {
             "stage": "idle", "message": "Ready.",
         }
-        revision = lock_revision(self.active_lock(active))
+        running_lock = self.active_lock(active)
+        revision = lock_revision(running_lock)
         update = None
-        if self.staged_lock.is_file():
-            try:
-                staged = lock_revision(read_json(self.staged_lock))
-                if revision != staged:
-                    update = staged
-            except (OSError, ValueError):
-                update = "invalid"
+        try:
+            latest = self.latest_release()
+            if latest and release_epoch(latest) > release_epoch(running_lock):
+                update = lock_revision(latest)
+        except (OSError, ValueError):
+            update = "invalid"
         journal = read_json(self.journal) if self.journal.exists() else None
         return {
             "settings": dict(self.defaults(), **self.snapshot(active)),
@@ -191,6 +234,7 @@ class Store:
             "status": status,
             "release": revision,
             "update": update,
+            "updateChannel": self.channel_config.is_file(),
         }
 
     def run(self, *args, capture=False):
@@ -259,7 +303,7 @@ class Store:
                 self.align(active)
                 self.cleanup()
                 if not self.status_file.exists() or read_json(self.status_file)["stage"] in {
-                    "evaluating", "building", "preparing",
+                    "evaluating", "building", "preparing", "checking",
                 }:
                     self.status("idle", "Ready.")
                 return
@@ -312,16 +356,22 @@ class Store:
             elif operation in {"update", "automatic-update"}:
                 if operation == "automatic-update" and not current.get("automaticUpdates", False):
                     return
-                if not self.staged_lock.is_file():
-                    if operation == "automatic-update":
+                if operation == "automatic-update":
+                    if subprocess.run(["pgrep", "-x", "steam|gamescope(-wl)?"], stdout=subprocess.DEVNULL).returncode == 0:
                         return
-                    raise ValueError("No maintainer-tested release has been staged.")
-                lock = read_json(self.staged_lock)
-                if lock_revision(lock) == lock_revision(self.active_lock(active)):
+                    self.check_release()
+                latest = self.latest_release()
+                if not latest or release_epoch(latest) <= release_epoch(lock):
                     if operation == "automatic-update":
+                        self.status("idle", "No newer tested release is available.")
                         return
-                    raise ValueError("The staged release is already running.")
+                    raise ValueError("No newer maintainer-tested release is available.")
+                lock = latest
                 settings = current
+            elif operation == "check-update":
+                self.check_release()
+                self.status("idle", "Finished checking for a tested release.")
+                return
             elif operation == "rollback":
                 if type(payload) is not int:
                     raise ValueError("Select a generation number.")

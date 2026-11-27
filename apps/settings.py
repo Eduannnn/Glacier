@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
 from client import request
 from preferences import FIELDS, validate
 
-BUSY = {"evaluating", "building", "preparing"}
+BUSY = {"checking", "evaluating", "building", "preparing"}
 
 
 class Results(QObject):
@@ -80,6 +80,7 @@ class Preferences(QWidget):
         self.generation.currentIndexChanged.connect(self.controls)
         actions.addWidget(self.release)
         actions.addWidget(self.update_label)
+        self.check_button = button("Check for updates", lambda: self.change("check-update"), actions)
         self.update_button = button("Prepare update", lambda: self.change("update"), actions)
         actions.addWidget(QLabel("Choose a generation to start on the next restart."))
         actions.addWidget(self.generation)
@@ -194,6 +195,7 @@ class Preferences(QWidget):
         for widget in (self.apply_button, self.undo, self.reset, self.generation):
             widget.setEnabled(enabled)
         self.rollback.setEnabled(bool(enabled and self.generation.currentData() not in (None, self.current["current"])))
+        self.check_button.setEnabled(bool(enabled and self.current.get("updateChannel")))
         self.update_button.setEnabled(bool(enabled and self.current.get("update") not in (None, "invalid")))
         self.cancel.setEnabled(available and pending and not busy)
         self.progress.setVisible(self.waiting or busy)

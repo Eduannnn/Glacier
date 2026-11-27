@@ -1,14 +1,17 @@
 import hashlib
 import json
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(SOURCE / "apps"), str(SOURCE / "schema")]
+from backend import Request
 from preferences import decode, validate
 from transactions import Store, atomic_json, lock_revision, read_json
 
@@ -102,6 +105,20 @@ class PreferencesTests(unittest.TestCase):
         lock["nodes"]["nixpkgs"]["locked"]["owner"] = "other"
         with self.assertRaisesRegex(ValueError, "release"):
             lock_revision(lock)
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_mutation_is_rejected_before_state_access_when_polkit_denies_it(self):
+        req = object.__new__(Request)
+        req.request = Mock()
+        req.request.getsockopt.return_value = struct.pack("3i", 42, 1000, 1000)
+        req.server = Mock()
+        with patch.object(socket, "SO_PEERCRED", 17, create=True), patch("backend.authorised", return_value=False) as polkit:
+            with self.assertRaisesRegex(ValueError, "authorisation"):
+                req.process({"operation": "apply", "payload": {"hostname": "lounge"}})
+        polkit.assert_called_once_with(42, 1000)
+        req.server.operation_lock.acquire.assert_not_called()
+        req.server.store.status.assert_not_called()
 
 
 class TransactionTests(unittest.TestCase):
@@ -215,9 +232,11 @@ class TransactionTests(unittest.TestCase):
         self.store.reboot()
         pinned = read_json(SOURCE / "flake.lock")
         pinned["nodes"]["nixpkgs"]["locked"]["rev"] = "a" * 40
+        pinned["nodes"]["nixpkgs"]["locked"]["lastModified"] += 1
         self.store.staged_lock.parent.mkdir()
         atomic_json(self.store.staged_lock, pinned)
-        self.store.apply("automatic-update", None)
+        with patch("transactions.subprocess.run", return_value=subprocess.CompletedProcess([], 1)):
+            self.store.apply("automatic-update", None)
         self.store.reboot()
         self.assertEqual(self.store.view()["release"], "a" * 40)
         self.assertEqual(self.store.view()["settings"]["hostname"], "lounge")

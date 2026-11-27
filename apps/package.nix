@@ -3,6 +3,7 @@ let
   python = if gui then pkgs.python3.withPackages (p: [ p.pyqt6 ]) else pkgs.python3;
 in pkgs.stdenvNoCC.mkDerivation {
   inherit name;
+  meta.mainProgram = name;
   dontUnpack = true;
   nativeBuildInputs = [ pkgs.makeWrapper ] ++ pkgs.lib.optional gui pkgs.qt6.wrapQtAppsHook;
   buildInputs = pkgs.lib.optional gui pkgs.qt6.qtbase;

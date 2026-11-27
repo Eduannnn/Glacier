@@ -53,5 +53,6 @@ in {
   };
   environment.plasma6.excludePackages = [ pkgs.kdePackages.plasma-workspace-wallpapers ];
   programs.kde-pim.enable = false;
+  boot.zfs.forceImportRoot = false;
   boot.kernelParams = [ "console=tty0" "console=ttyS0,115200n8" ];
 }

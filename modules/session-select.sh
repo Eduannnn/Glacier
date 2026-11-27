@@ -6,7 +6,7 @@ esac
 
 boot_id="$(cat /proc/sys/kernel/random/boot_id)"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/nixos-graphical-session/$boot_id"
-mkdir -m 700 -p "$state"
+(umask 077; mkdir -p "$state")
 selection="$(mktemp "$state/request.XXXXXXXX")"
 printf '%s\n' "$target" > "$selection"
 mv -fT "$selection" "$state/request"

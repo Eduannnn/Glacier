@@ -15,7 +15,7 @@ from preferences import decode
 from transactions import Store
 
 ADDRESS = "/run/nixos-user-settings/backend.sock"
-MUTATIONS = {"apply", "reset", "update", "rollback", "cancel"}
+MUTATIONS = {"apply", "reset", "update", "check-update", "rollback", "cancel"}
 LIMIT = 65536
 
 
@@ -117,7 +117,7 @@ def main():
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=["serve", "reconcile", "automatic-update", "status",
-                                             "apply", "reset", "update", "rollback", "cancel"])
+                                             "apply", "reset", "update", "check-update", "rollback", "cancel"])
     parser.add_argument("payload", nargs="?")
     commands = parser.parse_args()
     if os.geteuid() != 0:

@@ -3,6 +3,7 @@ import errno
 import fcntl
 import json
 import os
+import pwd
 import re
 import shutil
 import stat
@@ -90,8 +91,8 @@ def install(request):
         raise ValueError("The selected disk changed or is in use. Refresh the disk list.")
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", request["username"]):
         raise ValueError("Use a lowercase username starting with a letter.")
-    if request["username"] in {"root", "nixos", "nobody", "daemon", "polkituser", "messagebus", "networkmanager"}:
-        raise ValueError("Choose a username reserved for your account.")
+    if request["username"] in {entry.pw_name for entry in pwd.getpwall()} or request["username"].startswith("systemd-"):
+        raise ValueError("This username is reserved. Choose another username.")
     password = request["password"]
     if not isinstance(password, str) or not 8 <= len(password) <= 256 or "\n" in password or "\x00" in password:
         raise ValueError("Use a password of 8 to 256 characters.")

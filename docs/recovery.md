@@ -1,0 +1,33 @@
+# Recovery and troubleshooting
+
+## Start a previous system generation
+
+Restart and choose a known-good NixOS generation in the systemd-boot menu. The menu appears for five seconds. Hold Space during firmware startup to display it if needed. Starting a known generation restores the embedded preferences snapshot and makes that generation the default again. You can also choose a previously booted generation in **System Preferences → Updates and Recovery**.
+
+If only the graphical session failed, press **Ctrl+Alt+F2** and sign in with the Linux user and password. These commands show generations and service logs.
+
+```sh
+sudo nixos-user-settings status
+sudo journalctl -b -u nixos-user-settings
+journalctl -b -t steam-gaming-mode
+sudo journalctl -b -u display-manager
+```
+
+To schedule recovery from the console, substitute the desired generation number in the first command.
+
+```sh
+sudo nixos-user-settings rollback 1
+sudo systemctl reboot
+```
+
+If a restart change is still pending while the working system is running, use `sudo nixos-user-settings cancel` first. When `/var/lib/user-settings/settings.json` is missing or invalid, restart the service with `sudo systemctl restart nixos-user-settings` to reconstruct it from the running system's immutable snapshot.
+
+## Reset system preferences
+
+Use **Restore default preferences** in System Preferences, or run `sudo nixos-user-settings reset` from the console. The system builds a default configuration with the original install selections and schedules it for your next restart. Rollback and reset preserve home directories, Steam libraries and credentials, saves and caches, Sunshine pairing, Bluetooth pairings, and NetworkManager profiles.
+
+If an update loses power before the new generation runs, choose the running or previous working system at startup. The settings service uses the booted store path and the transaction journal to reconcile the system profile. A kernel or disk fault that prevents the selected system from reaching the settings service requires the boot menu or the installer USB.
+
+## Gaming Mode and graphics
+
+If Gamescope exits unexpectedly, the session opens Plasma. Use **Return to Gaming Mode** to retry. When Plasma also fails, use the console or the boot menu. On NVIDIA, try a booted known-good generation first. For display instability, turn off Gamescope adaptive sync and try a fixed display refresh rate. Switch the driver profile only after saving work and confirming you can reach the boot menu. Do not remove Steam's configuration directory to troubleshoot a graphics failure. [Valve Gamescope](https://github.com/ValveSoftware/gamescope) · [NVIDIA DRM modifier issue](https://github.com/ValveSoftware/gamescope/issues/2081)
