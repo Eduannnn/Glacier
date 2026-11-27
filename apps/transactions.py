@@ -1,0 +1,372 @@
+"""Schedule validated NixOS generations and commit preferences after boot."""
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from preferences import decode, validate
+
+ROOT = Path("/var/lib/user-settings")
+CORE = Path("/etc/nixos")
+PROFILE = Path("/nix/var/nix/profiles/system")
+BOOTED = Path("/run/booted-system")
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+SYSTEM_PATH = re.compile(r"/nix/store/[0-9a-z]{32}-nixos-system-[^/\n]+")
+
+
+def sync_parent(path):
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_json(path, data):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(data, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temp, path)
+            sync_parent(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def read_json(path):
+    with path.open("rb") as stream:
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError(f"{path.name} is too large.")
+    return decode(data)
+
+
+def lock_revision(lock):
+    try:
+        entry = lock["nodes"]["nixpkgs"]
+        original = entry["original"]
+        pinned = entry["locked"]
+        valid = (
+            lock["version"] == 7 and lock["root"] == "root"
+            and set(lock["nodes"]) == {"root", "nixpkgs"}
+            and lock["nodes"]["root"] == {"inputs": {"nixpkgs": "nixpkgs"}}
+            and original == {"owner": "NixOS", "repo": "nixpkgs", "ref": "nixos-26.05", "type": "github"}
+            and {key: pinned[key] for key in ("owner", "repo", "type")}
+                == {"owner": "NixOS", "repo": "nixpkgs", "type": "github"}
+            and set(pinned) == {"owner", "repo", "type", "rev", "narHash", "lastModified"}
+            and re.fullmatch(r"[a-f0-9]{40}", pinned["rev"])
+            and re.fullmatch(r"sha256-[A-Za-z0-9+/]{43}=", pinned["narHash"])
+            and type(pinned["lastModified"]) is int and pinned["lastModified"] > 0
+        )
+    except (TypeError, KeyError):
+        valid = False
+    if not valid:
+        raise ValueError("The release lock does not match the supported NixOS 26.05 release format.")
+    return pinned["rev"]
+
+
+def checked_system(path):
+    value = str(path)
+    if not SYSTEM_PATH.fullmatch(value) or not (path / "bin/switch-to-configuration").is_file():
+        raise ValueError("The requested system generation is unavailable.")
+    return path
+
+
+class Store:
+    def __init__(self, root=ROOT, core=CORE, profile=PROFILE, booted=BOOTED, boot_id=BOOT_ID):
+        self.root, self.core, self.profile, self.booted, self.boot_id = root, core, profile, booted, boot_id
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        self.history = root / "history"
+        self.history.mkdir(mode=0o700, exist_ok=True)
+        self.journal = root / "transaction.json"
+        self.pending = root / "pending-settings.json"
+        self.settings = root / "settings.json"
+        self.status_file = root / "status.json"
+        self.candidate_root = root / "candidate-system"
+        self.staged_lock = core / "releases/flake.lock"
+
+    @contextmanager
+    def take_lock(self):
+        with (self.root / "lock").open("a") as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("Another system operation is in progress.") from None
+            yield
+
+    def status(self, stage, message):
+        atomic_json(self.status_file, {"stage": stage, "message": message})
+
+    def boot_session(self):
+        return self.boot_id.read_text().strip()
+
+    def active(self):
+        return checked_system(self.booted.resolve())
+
+    def generations(self):
+        entries = {}
+        pattern = re.compile(re.escape(self.profile.name) + r"-(\d+)-link")
+        for path in self.profile.parent.iterdir():
+            match = pattern.fullmatch(path.name)
+            if match and path.is_symlink() and path.exists():
+                try:
+                    entries[int(match[1])] = checked_system(path.resolve())
+                except ValueError:
+                    continue
+        return entries
+
+    def selected_number(self):
+        match = re.fullmatch(re.escape(self.profile.name) + r"-(\d+)-link", Path(os.readlink(self.profile)).name)
+        if not match:
+            raise ValueError("The NixOS system profile is unavailable.")
+        return int(match[1])
+
+    def number_for(self, system, entries=None):
+        entries = self.generations() if entries is None else entries
+        selected = self.selected_number()
+        if entries.get(selected) == system:
+            return selected
+        matches = [number for number, path in entries.items() if path == system]
+        if not matches:
+            raise ValueError("The running system has no native generation.")
+        return max(matches)
+
+    def snapshot(self, system):
+        return validate(read_json(system / "user-settings.json"))
+
+    def active_lock(self, system):
+        lock = read_json(system / "release-lock.json")
+        lock_revision(lock)
+        return lock
+
+    def defaults(self):
+        defaults = {
+            "hostname": "nixos", "timezone": "Etc/UTC", "locale": "en_US.UTF-8", "keyboard": "us",
+            "bluetooth": True, "sunshine": False, "automaticUpdates": False, "autoLogin": True,
+            "defaultSession": "gaming", "graphicsDriver": "auto", "adaptiveSync": False,
+        }
+        installed = self.core / "installation.json"
+        if installed.is_file():
+            local = read_json(installed)
+            for name in ("hostname", "timezone", "locale", "keyboard", "autoLogin"):
+                defaults[name] = local.get(name, defaults[name])
+        return defaults
+
+    def view(self):
+        active = self.active()
+        entries = self.generations()
+        current = self.number_for(active, entries)
+        status = read_json(self.status_file) if self.status_file.exists() else {
+            "stage": "idle", "message": "Ready.",
+        }
+        revision = lock_revision(self.active_lock(active))
+        update = None
+        if self.staged_lock.is_file():
+            try:
+                staged = lock_revision(read_json(self.staged_lock))
+                if revision != staged:
+                    update = staged
+            except (OSError, ValueError):
+                update = "invalid"
+        journal = read_json(self.journal) if self.journal.exists() else None
+        return {
+            "settings": dict(self.defaults(), **self.snapshot(active)),
+            "preferences": self.snapshot(active),
+            "current": current,
+            "generations": [
+                {"number": number, "name": system.name.split("-nixos-system-", 1)[-1],
+                 "hasSettings": (self.history / f"{number}.json").is_file()}
+                for number, system in sorted(entries.items(), reverse=True)
+            ],
+            "pending": journal["phase"] == "scheduled" if journal else False,
+            "pendingSettings": read_json(self.pending) if journal and journal["phase"] == "scheduled" else None,
+            "status": status,
+            "release": revision,
+            "update": update,
+        }
+
+    def run(self, *args, capture=False):
+        return subprocess.run(
+            args, check=True, text=True, stdout=subprocess.PIPE if capture else None,
+            stdin=subprocess.DEVNULL,
+        ).stdout
+
+    def set_profile(self, number):
+        if number not in self.generations():
+            raise ValueError("That system generation no longer exists.")
+        self.run("nix-env", "--profile", str(self.profile), "--switch-generation", str(number))
+
+    def boot(self, target):
+        self.run(str(checked_system(target) / "bin/switch-to-configuration"), "boot")
+        self.run("sync", "-f", "/boot")
+
+    def build(self, settings, lock):
+        if not all((self.core / name).is_file() for name in ("flake.nix", "configuration.nix")):
+            raise ValueError("The installed configuration in /etc/nixos is missing.")
+        with tempfile.TemporaryDirectory(prefix="build-", dir=self.root) as directory:
+            source = Path(directory) / "source"
+            shutil.copytree(
+                self.core, source, symlinks=True,
+                ignore=shutil.ignore_patterns(".git", "releases", "result*", "candidate-settings.json"),
+            )
+            atomic_json(source / "candidate-settings.json", settings)
+            atomic_json(source / "flake.lock", lock)
+            flake = f"path:{source}#nixosConfigurations.installed.config.system.build.toplevel"
+            self.status("evaluating", "Evaluating the candidate settings…")
+            self.run("nix", "eval", "--no-write-lock-file", "--raw", flake + ".drvPath", capture=True)
+            self.status("building", "Building and verifying the candidate system…")
+            target = self.run(
+                "nix", "build", "--no-write-lock-file", "--out-link", str(self.candidate_root),
+                "--print-out-paths", flake, capture=True,
+            ).strip()
+        return checked_system(Path(target))
+
+    def commit(self, system, number):
+        settings = self.snapshot(system)
+        atomic_json(self.history / f"{number}.json", {
+            "generation": number, "system": str(system), "settings": settings,
+            "release": lock_revision(self.active_lock(system)),
+        })
+        atomic_json(self.settings, settings)
+
+    def cleanup(self):
+        self.journal.unlink(missing_ok=True)
+        sync_parent(self.journal)
+        self.pending.unlink(missing_ok=True)
+        self.candidate_root.unlink(missing_ok=True)
+        sync_parent(self.pending)
+
+    def restore(self, journal):
+        base = checked_system(Path(journal["base"]))
+        self.set_profile(journal["baseGeneration"])
+        if self.profile.resolve() != base:
+            raise ValueError("The previous system profile could not be restored.")
+        self.boot(base)
+
+    def recover(self):
+        # Called once per service start and at boot, before accepting requests.
+        with self.take_lock():
+            active = self.active()
+            if not self.journal.exists():
+                self.align(active)
+                self.cleanup()
+                if not self.status_file.exists() or read_json(self.status_file)["stage"] in {
+                    "evaluating", "building", "preparing",
+                }:
+                    self.status("idle", "Ready.")
+                return
+            journal = read_json(self.journal)
+            same_boot = journal["bootId"] == self.boot_session()
+            if same_boot and journal["phase"] == "scheduled":
+                return
+            if journal.get("target") == str(active) and not same_boot:
+                number = self.number_for(active)
+                self.commit(active, number)
+                self.cleanup()
+                self.status("idle", f"Generation {number} is running.")
+                return
+            if journal["phase"] != "building" and active == Path(journal["base"]):
+                self.restore(journal)
+            self.align(active)
+            self.cleanup()
+            self.status("error", "The scheduled generation was not started. The running generation was retained.")
+
+    def align(self, active):
+        number = self.number_for(active)
+        if self.profile.resolve() != active:
+            self.set_profile(number)
+            self.boot(active)
+        self.commit(active, number)
+
+    def apply(self, operation, payload):
+        with self.take_lock():
+            active = self.active()
+            if operation == "cancel":
+                journal = read_json(self.journal) if self.journal.exists() else None
+                if not journal or journal["phase"] != "scheduled" or active != Path(journal["base"]):
+                    raise ValueError("There is no pending generation to cancel.")
+                self.restore(journal)
+                self.cleanup()
+                self.status("idle", "The restart change was cancelled.")
+                return
+            if self.journal.exists():
+                raise ValueError("Restart or cancel the pending generation first.")
+            if self.profile.resolve() != active:
+                raise ValueError("The running system and boot profile differ. Reboot or select a known-good entry.")
+            current = self.snapshot(active)
+            lock = self.active_lock(active)
+            target = None
+            number = None
+            if operation == "apply":
+                settings = validate(payload)
+            elif operation == "reset":
+                settings = {"schemaVersion": 1}
+            elif operation in {"update", "automatic-update"}:
+                if operation == "automatic-update" and not current.get("automaticUpdates", False):
+                    return
+                if not self.staged_lock.is_file():
+                    if operation == "automatic-update":
+                        return
+                    raise ValueError("No maintainer-tested release has been staged.")
+                lock = read_json(self.staged_lock)
+                if lock_revision(lock) == lock_revision(self.active_lock(active)):
+                    if operation == "automatic-update":
+                        return
+                    raise ValueError("The staged release is already running.")
+                settings = current
+            elif operation == "rollback":
+                if type(payload) is not int:
+                    raise ValueError("Select a generation number.")
+                target = self.generations().get(payload)
+                if target is None:
+                    raise ValueError("That system generation no longer exists.")
+                settings = self.snapshot(target)
+                number = payload
+            else:
+                raise ValueError("Unsupported system operation.")
+            if target == active or (target is None and settings == current and lock == self.active_lock(active)):
+                self.commit(active, self.number_for(active))
+                self.status("idle", "The running generation already matches those settings.")
+                return
+
+            journal = {
+                "phase": "building", "bootId": self.boot_session(), "base": str(active),
+                "baseGeneration": self.selected_number(),
+            }
+            atomic_json(self.pending, settings)
+            atomic_json(self.journal, journal)
+            try:
+                if target is None:
+                    target = self.build(settings, lock)
+                if self.snapshot(target) != settings:
+                    raise ValueError("The built system does not contain the requested settings snapshot.")
+                if number is None and self.active_lock(target) != lock:
+                    raise ValueError("The built system does not contain the requested release lock.")
+                journal.update(phase="preparing", target=str(target))
+                atomic_json(self.journal, journal)
+                self.status("preparing", "Preparing the next boot…")
+                if number is None:
+                    self.run("nix-env", "--profile", str(self.profile), "--set", str(target))
+                    number = self.selected_number()
+                else:
+                    self.set_profile(number)
+                if self.profile.resolve() != target:
+                    raise ValueError("The candidate profile did not point to the expected generation.")
+                self.boot(target)
+                journal.update(phase="scheduled", targetGeneration=number)
+                atomic_json(self.journal, journal)
+                self.status("scheduled", f"Generation {number} is ready. Restart when convenient.")
+            except Exception:
+                if journal["phase"] != "building":
+                    # Keep the journal if restoring the bootloader also fails.
+                    self.restore(journal)
+                self.cleanup()
+                raise

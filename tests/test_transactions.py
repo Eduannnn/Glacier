@@ -1,0 +1,227 @@
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SOURCE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(SOURCE / "apps"), str(SOURCE / "schema")]
+from preferences import decode, validate
+from transactions import Store, atomic_json, lock_revision, read_json
+
+
+class FakeSystem(Store):
+    def __init__(self, working):
+        self.running = working / "booted"
+        self.boot_token = working / "boot-id"
+        self.boot_token.write_text("first-boot")
+        self.core = working / "core"
+        self.core.mkdir()
+        profile = working / "system"
+        super().__init__(working / "settings", self.core, profile, self.running, self.boot_token)
+        self.fake_lock = read_json(SOURCE / "flake.lock")
+        self.first = self.system("initial", {"schemaVersion": 1}, self.fake_lock)
+        self.link_generation(1, self.first)
+        self.select(1)
+        self.running.symlink_to(self.first)
+        self.next_boot = self.first
+        self.fail_build = False
+        self.fail_boot = False
+        self.interrupt_boot = False
+
+    def system(self, name, settings, lock):
+        path = self.profile.parent / f"stub-nixos-system-{name}"
+        path.mkdir(exist_ok=True)
+        (path / "bin").mkdir(exist_ok=True)
+        (path / "bin/switch-to-configuration").touch()
+        atomic_json(path / "user-settings.json", settings)
+        atomic_json(path / "release-lock.json", lock)
+        return path
+
+    def link_generation(self, number, path):
+        (self.profile.parent / f"system-{number}-link").symlink_to(path)
+
+    def select(self, number):
+        self.profile.unlink(missing_ok=True)
+        self.profile.symlink_to(f"system-{number}-link")
+
+    def build(self, settings, lock):
+        if self.fail_build:
+            raise subprocess.CalledProcessError(1, "nix build")
+        identity = json.dumps([settings, lock], sort_keys=True).encode()
+        return self.system(hashlib.sha256(identity).hexdigest()[:16], settings, lock)
+
+    def run(self, *args, capture=False):
+        if args[0] != "nix-env":
+            raise AssertionError(args)
+        if args[3] == "--set":
+            number = max(self.generations()) + 1
+            self.link_generation(number, Path(args[4]))
+            self.select(number)
+        else:
+            self.select(int(args[4]))
+
+    def boot(self, target):
+        if self.fail_boot:
+            self.fail_boot = False
+            raise subprocess.CalledProcessError(1, "boot")
+        self.next_boot = target
+        if self.interrupt_boot:
+            self.interrupt_boot = False
+            raise KeyboardInterrupt()
+
+    def reboot(self, selected=None):
+        self.boot_token.write_text(self.boot_session() + "-next")
+        self.running.unlink()
+        self.running.symlink_to(selected or self.next_boot)
+        self.recover()
+
+
+class PreferencesTests(unittest.TestCase):
+    def test_validation_and_migration(self):
+        self.assertEqual(validate({"hostName": "bedroom"}), {"schemaVersion": 1, "hostname": "bedroom"})
+        self.assertEqual(validate({"locale": "en_GB.UTF-8", "timezone": "Europe/London"})["schemaVersion"], 1)
+        for value in ({}, {"schemaVersion": 1}):
+            self.assertEqual(validate(value), {"schemaVersion": 1})
+        for value in [
+            {"schemaVersion": True}, {"schemaVersion": 9}, {"bluetooth": "false"},
+            {"hostname": "bad;hostname"}, {"timezone": "../localtime"}, {"timezone": "Europe/Nowhere"},
+            {"unknown": False}, {"hostName": "a", "hostname": "b"}, [],
+        ]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate(value)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            decode('{"schemaVersion": 1, "schemaVersion": 1}')
+
+    def test_release_lock(self):
+        lock = json.loads((SOURCE / "flake.lock").read_text())
+        self.assertEqual(len(lock_revision(lock)), 40)
+        lock["nodes"]["nixpkgs"]["locked"]["owner"] = "other"
+        with self.assertRaisesRegex(ValueError, "release"):
+            lock_revision(lock)
+
+
+class TransactionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        verifier = patch("transactions.checked_system", side_effect=lambda path: path)
+        verifier.start()
+        self.addCleanup(verifier.stop)
+        self.store = FakeSystem(Path(directory.name).resolve())
+        self.store.recover()
+
+    def test_invalid_request_leaves_running_generation(self):
+        with self.assertRaises(ValueError):
+            self.store.apply("apply", {"hostname": "a/value"})
+        self.assertEqual(self.store.selected_number(), 1)
+        self.assertFalse(self.store.pending.exists())
+
+    def test_stage_commit_rollback_and_preserve_files(self):
+        sentinels = []
+        for filename in [
+            "home/player/.local/share/Steam/config/loginusers.vdf",
+            "home/player/.local/share/Steam/steamapps/common/Game/save",
+            "home/player/.config/sunshine/sunshine_state.json",
+            "var/lib/bluetooth/device/info", "etc/NetworkManager/system-connections/wifi",
+        ]:
+            path = self.store.root.parent / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("sentinel")
+            sentinels.append(path)
+        self.store.apply("apply", {"hostname": "lounge", "bluetooth": False})
+        self.assertEqual(self.store.selected_number(), 2)
+        self.assertEqual(read_json(self.store.settings), {"schemaVersion": 1})
+        self.assertTrue(self.store.view()["pending"])
+        self.store.recover()
+        self.assertTrue(self.store.view()["pending"])
+        self.store.reboot()
+        self.assertEqual(read_json(self.store.settings), {"schemaVersion": 1, "hostname": "lounge", "bluetooth": False})
+        self.assertTrue((self.store.history / "2.json").exists())
+        self.store.apply("rollback", 1)
+        self.store.reboot()
+        self.assertEqual(read_json(self.store.settings), {"schemaVersion": 1})
+        self.assertEqual(self.store.view()["current"], 1)
+        self.assertEqual([item.read_text() for item in sentinels], ["sentinel"] * len(sentinels))
+
+    def test_reset_and_cancel(self):
+        self.store.apply("apply", {"hostname": "lounge"})
+        self.store.reboot()
+        self.store.apply("reset", None)
+        self.store.apply("cancel", None)
+        self.assertEqual(self.store.view()["settings"]["hostname"], "lounge")
+        self.store.apply("reset", None)
+        self.store.reboot()
+        self.assertEqual(self.store.view()["settings"]["hostname"], "nixos")
+
+    def test_missing_and_corrupt_settings(self):
+        self.store.apply("apply", {"hostname": "lounge"})
+        self.store.reboot()
+        for corrupt in (False, True):
+            if corrupt:
+                self.store.settings.write_text("{")
+            else:
+                self.store.settings.unlink()
+            self.store.recover()
+            self.assertEqual(read_json(self.store.settings)["hostname"], "lounge")
+
+    def test_failed_build_and_boot(self):
+        for attribute in ("fail_build", "fail_boot"):
+            setattr(self.store, attribute, True)
+            with self.assertRaises(subprocess.SubprocessError):
+                self.store.apply("apply", {"hostname": "lounge"})
+            self.store.recover()
+            self.assertEqual(self.store.selected_number(), 1)
+            self.assertFalse(self.store.journal.exists())
+            self.assertEqual(read_json(self.store.settings), {"schemaVersion": 1})
+
+    def test_interruption_before_reboot_recovers_base(self):
+        self.store.interrupt_boot = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.store.apply("apply", {"hostname": "lounge"})
+        self.store.recover()
+        self.assertEqual(self.store.selected_number(), 1)
+        self.assertEqual(self.store.next_boot, self.store.first)
+
+    def test_interruption_followed_by_successful_boot_commits(self):
+        self.store.interrupt_boot = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.store.apply("apply", {"hostname": "lounge"})
+        self.store.reboot()
+        self.assertEqual(self.store.selected_number(), 2)
+        self.assertEqual(read_json(self.store.settings)["hostname"], "lounge")
+
+    def test_boot_menu_rollback_restores_snapshot_and_default(self):
+        self.store.apply("apply", {"hostname": "lounge"})
+        self.store.reboot()
+        self.store.reboot(selected=self.store.first)
+        self.assertEqual(self.store.view()["current"], 1)
+        self.assertEqual(self.store.view()["settings"]["hostname"], "nixos")
+        self.assertEqual(self.store.selected_number(), 1)
+
+    def test_concurrent_and_pending_operations(self):
+        with self.store.take_lock(), self.assertRaisesRegex(ValueError, "in progress"):
+            self.store.apply("reset", None)
+        self.store.apply("apply", {"hostname": "lounge"})
+        with self.assertRaisesRegex(ValueError, "pending"):
+            self.store.apply("apply", {"hostname": "another"})
+        self.assertEqual(read_json(self.store.pending)["hostname"], "lounge")
+
+    def test_staged_release_preserves_preferences(self):
+        self.store.apply("apply", {"hostname": "lounge", "automaticUpdates": True})
+        self.store.reboot()
+        pinned = read_json(SOURCE / "flake.lock")
+        pinned["nodes"]["nixpkgs"]["locked"]["rev"] = "a" * 40
+        self.store.staged_lock.parent.mkdir()
+        atomic_json(self.store.staged_lock, pinned)
+        self.store.apply("automatic-update", None)
+        self.store.reboot()
+        self.assertEqual(self.store.view()["release"], "a" * 40)
+        self.assertEqual(self.store.view()["settings"]["hostname"], "lounge")
+
+
+if __name__ == "__main__":
+    unittest.main()

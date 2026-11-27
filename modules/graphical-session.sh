@@ -1,0 +1,31 @@
+boot_id="$(cat /proc/sys/kernel/random/boot_id)"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/nixos-graphical-session"
+mkdir -m 700 -p "$state"
+state="$state/$boot_id"
+mkdir -m 700 -p "$state"
+mode="$SESSION_DEFAULT"
+if [[ -e "$state/desktop" ]]; then
+    mode=desktop
+fi
+if [[ -r "$state/request" ]]; then
+    read -r requested < "$state/request" || requested=
+    rm -f "$state/request"
+    case "$requested" in
+        gaming) mode=gaming; rm -f "$state/desktop" ;;
+        desktop) mode=desktop; touch "$state/desktop" ;;
+    esac
+fi
+
+if [[ "$mode" == gaming ]]; then
+    export XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_DESKTOP=gamescope
+    systemd-cat --identifier=steam-gaming-mode steam-gamescope || true
+    if [[ -r "$state/request" ]]; then
+        exit 0
+    fi
+    touch "$state/desktop"
+    timeout 8 steam -shutdown || true
+    echo "Gaming Mode exited. Opening Plasma. See journalctl -t steam-gaming-mode." >&2
+fi
+
+export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE
+exec "$PLASMA_WAYLAND"

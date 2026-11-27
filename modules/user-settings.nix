@@ -1,0 +1,64 @@
+{ config, lib, pkgs, ... }:
+let
+  schema = builtins.fromJSON (builtins.readFile ../schema/settings.schema.json);
+  snapshotPath = ../candidate-settings.json;
+  raw = if builtins.pathExists snapshotPath
+    then builtins.fromJSON (builtins.readFile snapshotPath)
+    else { schemaVersion = 1; };
+  valid = key: value:
+    let field = schema.properties.${key}; in
+    if field ? const then value == field.const
+    else if field ? enum then builtins.elem value field.enum
+    else if field.type == "boolean" then builtins.isBool value
+    else builtins.isString value && builtins.match field.pattern value != null;
+  cfg = config.systemPreferences;
+  install = cfg.installation;
+  defaults = {
+    inherit (install) hostname timezone locale keyboard autoLogin;
+    bluetooth = true;
+    sunshine = false;
+    automaticUpdates = false;
+    defaultSession = "gaming";
+    graphicsDriver = "auto";
+    adaptiveSync = false;
+  };
+  val = field: raw.${field} or defaults.${field};
+  snapshot = pkgs.writeText "settings.json" (builtins.toJSON raw);
+in {
+  options.systemPreferences = {
+    resolved = lib.mkOption { type = lib.types.attrs; readOnly = true; };
+    detectedGraphics = lib.mkOption {
+      type = lib.types.enum [ "mesa" "nvidia-open" "nvidia-proprietary" ];
+      default = "mesa";
+    };
+  };
+
+  config = {
+    assertions = [
+      {
+        assertion = builtins.isAttrs raw && (raw.schemaVersion or null) == 1
+          && lib.all (key: schema.properties ? ${key} && valid key raw.${key}) (builtins.attrNames raw);
+        message = "The system settings snapshot failed schema validation.";
+      }
+      {
+        assertion = val "timezone" != "" && !(lib.hasPrefix "/" (val "timezone"))
+          && !(lib.hasSuffix "/" (val "timezone"));
+        message = "A relative IANA timezone is required.";
+      }
+    ];
+
+    systemPreferences.resolved = lib.mapAttrs (key: _: val key) defaults;
+    system.systemBuilderCommands = ''
+      ln -s ${snapshot} "$out/user-settings.json"
+      ln -s ${../flake.lock} "$out/release-lock.json"
+    '';
+
+    networking.hostName = lib.mkDefault (val "hostname");
+    time.timeZone = lib.mkDefault (val "timezone");
+    i18n.defaultLocale = lib.mkDefault (val "locale");
+    console.keyMap = lib.mkDefault (val "keyboard");
+    services.xserver.xkb.layout = lib.mkDefault (val "keyboard");
+    hardware.bluetooth.enable = lib.mkDefault (val "bluetooth");
+    hardware.bluetooth.powerOnBoot = lib.mkDefault true;
+  };
+}

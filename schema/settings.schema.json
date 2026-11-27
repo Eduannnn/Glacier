@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "System preferences",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": {"const": 1, "default": 1},
+    "hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+    "timezone": {"type": "string", "pattern": "^[A-Za-z0-9_+/-]{1,80}$"},
+    "locale": {"enum": ["en_US.UTF-8", "en_GB.UTF-8", "de_DE.UTF-8", "es_ES.UTF-8", "fr_FR.UTF-8", "it_IT.UTF-8", "ja_JP.UTF-8", "pt_BR.UTF-8", "zh_CN.UTF-8"]},
+    "keyboard": {"enum": ["us", "gb", "de", "es", "fr", "it", "jp", "br", "pt"]},
+    "bluetooth": {"type": "boolean"},
+    "sunshine": {"type": "boolean"},
+    "automaticUpdates": {"type": "boolean", "default": false},
+    "autoLogin": {"type": "boolean"},
+    "defaultSession": {"enum": ["gaming", "desktop"]},
+    "graphicsDriver": {"enum": ["auto", "mesa", "nvidia-open", "nvidia-proprietary"]},
+    "adaptiveSync": {"type": "boolean"}
+  }
+}

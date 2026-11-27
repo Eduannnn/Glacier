@@ -1,0 +1,59 @@
+{ config, lib, pkgs, ... }:
+let
+  preferences = config.systemPreferences.resolved;
+  user = config.systemPreferences.installation.username;
+  selector = pkgs.writeShellApplication {
+    name = "steamos-session-select";
+    runtimeInputs = with pkgs; [ coreutils procps kdePackages.qttools ];
+    text = builtins.readFile ./session-select.sh;
+  };
+  dispatcher = pkgs.writeShellApplication {
+    name = "graphical-session";
+    runtimeInputs = with pkgs; [ coreutils systemd procps ];
+    text = ''
+      export SESSION_DEFAULT=${lib.escapeShellArg preferences.defaultSession}
+      export PLASMA_WAYLAND=${lib.getExe' pkgs.kdePackages.plasma-workspace "startplasma-wayland"}
+    '' + builtins.readFile ./graphical-session.sh;
+  };
+  session = (pkgs.writeTextDir "share/wayland-sessions/graphical-session.desktop" ''
+    [Desktop Entry]
+    Name=Gaming / Desktop
+    Exec=${lib.getExe dispatcher}
+    Type=Application
+  '').overrideAttrs (_: { passthru.providedSessions = [ "graphical-session" ]; });
+  shortcut = pkgs.makeDesktopItem {
+    name = "return-to-gaming-mode";
+    desktopName = "Return to Gaming Mode";
+    exec = "${lib.getExe selector} gamescope";
+    icon = "steam";
+    categories = [ "Game" ];
+  };
+in {
+  programs.steam = {
+    enable = true;
+    gamescopeSession = {
+      enable = true;
+      args = [ "--backend" "drm" "--xwayland-count" "2" "--mangoapp" ]
+        ++ lib.optional preferences.adaptiveSync "--adaptive-sync";
+      steamArgs = [ "-gamepadui" "-steamos3" "-steampal" "-pipewire-dmabuf" ];
+      env = {
+        STEAM_USE_MANGOAPP = "1";
+        STEAM_MULTIPLE_XWAYLANDS = "1";
+        STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT = "1";
+      } // lib.optionalAttrs preferences.adaptiveSync {
+        STEAM_GAMESCOPE_VRR_SUPPORTED = "1";
+      };
+    };
+  };
+  services.displayManager = {
+    sddm = {
+      enable = true;
+      wayland.enable = true;
+      autoLogin.relogin = preferences.autoLogin;
+    };
+    autoLogin = { enable = preferences.autoLogin; inherit user; };
+    defaultSession = "graphical-session";
+    sessionPackages = [ session ];
+  };
+  environment.systemPackages = [ selector shortcut pkgs.mangohud ];
+}

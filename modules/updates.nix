@@ -1,0 +1,117 @@
+{ config, lib, pkgs, ... }:
+let
+  prefs = config.systemPreferences.resolved;
+  backend = import ../apps/package.nix {
+    inherit pkgs;
+    name = "nixos-user-settings";
+    entry = ../apps/backend.py;
+    files = [ ../apps/transactions.py ];
+    tools = with pkgs; [ coreutils nix polkit systemd ];
+  };
+  gui = import ../apps/package.nix {
+    inherit pkgs;
+    name = "system-preferences";
+    entry = ../apps/settings.py;
+    files = [ ../apps/client.py ];
+    gui = true;
+  };
+  shortcut = pkgs.makeDesktopItem {
+    name = "system-preferences";
+    desktopName = "System Preferences";
+    comment = "NixOS updates, startup preferences and recovery";
+    exec = lib.getExe gui;
+    icon = "preferences-system";
+    categories = [ "System" "Settings" ];
+  };
+  policy = pkgs.writeTextDir "share/polkit-1/actions/org.nixos.user-settings.policy" ''
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+      "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+    <policyconfig>
+      <action id="org.nixos.user-settings.manage">
+        <description>Change the NixOS system generation</description>
+        <message>Administrator authentication is required to change the NixOS system.</message>
+        <defaults>
+          <allow_any>no</allow_any>
+          <allow_inactive>no</allow_inactive>
+          <allow_active>auth_admin</allow_active>
+        </defaults>
+      </action>
+    </policyconfig>
+  '';
+  sunshineShortcut = pkgs.makeDesktopItem {
+    name = "sunshine-local-setup";
+    desktopName = "Sunshine Setup";
+    exec = "${lib.getExe' pkgs.xdg-utils "xdg-open"} https://localhost:47990";
+    icon = "sunshine";
+    categories = [ "Network" ];
+  };
+in {
+  environment.systemPackages = [ backend gui shortcut policy ]
+    ++ lib.optional prefs.sunshine sunshineShortcut;
+  security.polkit.package = pkgs.polkit;
+  security.polkit.adminIdentities = [ "unix-group:wheel" ];
+
+  systemd.sockets.nixos-user-settings = {
+    description = "Restricted socket for NixOS System Preferences";
+    wantedBy = [ "sockets.target" ];
+    socketConfig = {
+      ListenStream = "/run/nixos-user-settings/backend.sock";
+      DirectoryMode = "0755";
+      SocketMode = "0660";
+      SocketUser = "root";
+      SocketGroup = "wheel";
+      RemoveOnStop = true;
+    };
+  };
+  systemd.services.nixos-user-settings = {
+    description = "NixOS system preferences and boot recovery";
+    wantedBy = [ "multi-user.target" ];
+    requires = [ "nixos-user-settings.socket" ];
+    after = [ "nixos-user-settings.socket" "local-fs.target" "nix-daemon.socket" ];
+    wants = [ "nix-daemon.socket" ];
+    serviceConfig = {
+      ExecStart = "${lib.getExe backend} serve";
+      StateDirectory = "user-settings";
+      StateDirectoryMode = "0700";
+      UMask = "0077";
+      Restart = "on-failure";
+      RestartSec = "5s";
+    };
+  };
+  systemd.services.nixos-user-settings-auto = lib.mkIf prefs.automaticUpdates {
+    description = "Build and schedule a maintainer-tested NixOS release";
+    after = [ "network-online.target" "nixos-user-settings.service" ];
+    wants = [ "network-online.target" ];
+    unitConfig.ConditionPathExists = "/etc/nixos/releases/flake.lock";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${lib.getExe backend} automatic-update";
+      UMask = "0077";
+    };
+  };
+  systemd.timers.nixos-user-settings-auto = lib.mkIf prefs.automaticUpdates {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "daily";
+      RandomizedDelaySec = "2h";
+      Persistent = false;
+    };
+  };
+
+  services.sunshine = {
+    enable = lib.mkDefault prefs.sunshine;
+    autoStart = true;
+    openFirewall = false;
+    capSysAdmin = false;
+    settings = lib.mkIf prefs.sunshine {
+      upnp = "disabled";
+      origin_web_ui_allowed = "pc";
+    };
+  };
+  networking.nftables.enable = lib.mkIf prefs.sunshine true;
+  networking.firewall.extraInputRules = lib.mkIf prefs.sunshine ''
+    ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } tcp dport { 47984, 47989, 48010 } accept
+    ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } udp dport { 47998, 47999, 48000, 48002, 48010 } accept
+  '';
+}

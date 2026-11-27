@@ -1,0 +1,145 @@
+"""Local Polkit-gated interface for the NixOS generation manager."""
+import argparse
+import json
+import logging
+import os
+import socket
+import socketserver
+import struct
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from preferences import decode
+from transactions import Store
+
+ADDRESS = "/run/nixos-user-settings/backend.sock"
+MUTATIONS = {"apply", "reset", "update", "rollback", "cancel"}
+LIMIT = 65536
+
+
+def authorised(pid, uid):
+    if uid == 0:
+        return True
+    proc_stat = Path(f"/proc/{pid}/stat").read_text()
+    start_time = proc_stat.rsplit(")", 1)[1].split()[19]
+    result = subprocess.run([
+        "pkcheck", "--action-id", "org.nixos.user-settings.manage",
+        "--process", f"{pid},{start_time},{uid}", "--allow-user-interaction",
+    ], stdin=subprocess.DEVNULL, timeout=120)
+    return result.returncode == 0
+
+
+def job(store, operation, payload):
+    try:
+        store.apply(operation, payload)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        logging.exception("System operation %s failed", operation)
+        if isinstance(exc, ValueError):
+            message = str(exc)
+        else:
+            message = "The operation failed. See journalctl -u nixos-user-settings for details."
+        store.status("error", message)
+
+
+class Request(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.request.settimeout(5)
+        data = self.rfile.readline(LIMIT + 1)
+        if not data or len(data) > LIMIT:
+            return
+        try:
+            result = self.process(decode(data))
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            result = {"error": str(exc)}
+        self.wfile.write((json.dumps(result) + "\n").encode())
+
+    def process(self, request):
+        if not isinstance(request, dict) or set(request) - {"operation", "payload"}:
+            raise ValueError("Invalid system settings request.")
+        operation = request.get("operation")
+        if operation == "status":
+            return self.server.store.view()
+        if not isinstance(operation, str) or operation not in MUTATIONS:
+            raise ValueError("Unsupported system operation.")
+        pid, uid, _ = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if not authorised(pid, uid):
+            raise ValueError("Linux administrator authorisation is required.")
+        if not self.server.operation_lock.acquire(blocking=False):
+            raise ValueError("Another system operation is in progress.")
+        try:
+            self.server.store.status("preparing", "Checking the requested operation…")
+            threading.Thread(
+                target=self.server.start_job, args=(operation, request.get("payload")), daemon=True
+            ).start()
+        except Exception:
+            self.server.operation_lock.release()
+            raise
+        return {"accepted": True}
+
+
+class Server(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+    request_queue_size = 8
+
+    def __init__(self, store):
+        self.store = store
+        self.operation_lock = threading.Lock()
+        self.client_slots = threading.BoundedSemaphore(8)
+        # systemd creates the restricted socket, keeping it available across restarts.
+        if int(os.environ.get("LISTEN_PID", 0)) != os.getpid() or int(os.environ.get("LISTEN_FDS", 0)) != 1:
+            raise RuntimeError("Start the settings service through its systemd socket.")
+        super().__init__(ADDRESS, Request, bind_and_activate=False)
+        self.socket.close()
+        self.socket = socket.socket(fileno=3)
+
+    def process_request(self, request, client_address):
+        if self.client_slots.acquire(blocking=False):
+            super().process_request(request, client_address)
+        else:
+            self.shutdown_request(request)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.client_slots.release()
+
+    def start_job(self, operation, payload):
+        try:
+            job(self.store, operation, payload)
+        finally:
+            self.operation_lock.release()
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("operation", choices=["serve", "reconcile", "automatic-update", "status",
+                                             "apply", "reset", "update", "rollback", "cancel"])
+    parser.add_argument("payload", nargs="?")
+    commands = parser.parse_args()
+    if os.geteuid() != 0:
+        parser.error("This recovery command requires Linux administrator access.")
+    os.umask(0o077)
+    store = Store()
+    if commands.operation == "serve":
+        store.recover()
+        Server(store).serve_forever()
+    elif commands.operation == "reconcile":
+        store.recover()
+    elif commands.operation == "status":
+        print(json.dumps(store.view(), indent=2))
+    else:
+        payload = decode(commands.payload) if commands.payload is not None else None
+        try:
+            store.apply(commands.operation, payload)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            logging.error("%s", exc)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
