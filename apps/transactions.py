@@ -225,6 +225,26 @@ class Store:
             raise ValueError("The release channel requires a plain HTTPS base address.")
         return base
 
+    def migrate_release_endpoint(self):
+        if not self.channel_key.is_file():
+            return
+        try:
+            base = self.release_channel_url()
+            channel = "stable"
+            if base is not None:
+                if base.netloc not in {"gameos.local:8443", "192.168.1.106:8443"}:
+                    return
+                channel = base.path.strip("/")
+                if channel not in {"stable", "beta", "development"}:
+                    return
+            public = urlsplit(f"https://updates.glacieros.org/{channel}/")
+            self.check_release(quiet=True, endpoint=public)
+            atomic_json(self.channel_config, {"baseUrl": public.geturl()}, mode=0o644)
+            return True
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            logging.warning("Glacier OTA endpoint migration deferred: %s", error)
+        return False
+
     def select_release_channel(self, channel):
         base = self.release_channel_url()
         if base is None or channel not in ("stable", "beta"):
@@ -242,10 +262,11 @@ class Store:
     def refresh_release(self):
         with self.take_lock():
             if not self.journal.exists():
-                self.check_release(quiet=True)
+                if not self.migrate_release_endpoint():
+                    self.check_release(quiet=True)
 
-    def check_release(self, *, quiet=False):
-        base = self.release_channel_url()
+    def check_release(self, *, quiet=False, endpoint=None):
+        base = endpoint or self.release_channel_url()
         if base is None:
             return
         if not quiet:
@@ -688,7 +709,8 @@ class Store:
                     raise ValueError("No newer maintainer-tested release is available.")
                 settings = current
             elif operation == "check-update":
-                self.check_release()
+                if not self.migrate_release_endpoint():
+                    self.check_release()
                 self.status("idle", "Finished checking for a tested release.")
                 return
             elif operation == "rollback":

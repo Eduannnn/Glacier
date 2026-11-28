@@ -158,7 +158,7 @@ in {
   };
   systemd.services.glacier-refresh-release = {
     description = "Check Glacier's configured release channel for a signed update";
-    unitConfig.ConditionPathExists = "/etc/nixos/releases/channel.json";
+    unitConfig.ConditionPathExists = "/etc/nixos/releases/public.pem";
     after = [ "network-online.target" "glacier-boot-recovery.service" ];
     wants = [ "network-online.target" ];
     serviceConfig = {

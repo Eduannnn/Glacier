@@ -32,7 +32,7 @@ On macOS, use `shasum -a 256 -c SHA256SUMS`. Nix uses its official cache by defa
 
 For a local deployment, a maintainer can put a tested same-series lock at `/etc/nixos/releases/flake.lock`, owned by root. Once staged, **System Preferences → Updates and Recovery** offers it to the user. With automatic updates enabled, the scheduled task skips the update while Steam or Gamescope is running.
 
-An optional signed HTTPS channel lets the user check for new tested locks from the app. Provision root-owned `/etc/nixos/releases/channel.json` with `{"baseUrl":"https://your-release-host.example/stable/"}` and put the release signing public key in PEM format at `/etc/nixos/releases/public.pem`. Keep the Ed25519 private key on your release-signing host. Generate the raw detached signature, then publish it alongside the exact tested `flake.lock` at that base URL.
+An optional signed HTTPS channel lets the user check for new tested locks from the app. Provision root-owned `/etc/nixos/releases/channel.json` with `{"baseUrl":"https://updates.glacieros.org/stable/"}` and put the release signing public key in PEM format at `/etc/nixos/releases/public.pem`. Keep the Ed25519 private key on your release-signing host. Generate the raw detached signature, then publish it alongside the exact tested `flake.lock` at that base URL.
 
 ```sh
 openssl pkeyutl -sign -rawin -inkey /secure/release-private.pem \
