@@ -34,6 +34,11 @@ def apply_appearance(app):
             background-color: #b9eff6; color: #142c3b; border-color: #b9eff6;
         }
         QPushButton[glacierPrimary="true"]:hover { background-color: #e1faff; }
+        QPushButton[glacierDestructive="true"]:enabled {
+            background-color: #ae3544; color: #ffffff; border-color: #ef8b95;
+        }
+        QPushButton[glacierDestructive="true"]:hover:enabled { background-color: #922737; }
+        QPushButton[glacierDestructive="true"]:focus { border-color: #ffffff; }
         QLabel[glacierHeading="true"] { font-size: 21px; font-weight: 600; }
         QTabBar::tab { padding: 7px 13px; }
         QTabBar::tab:selected { color: #b9eff6; border-bottom: 2px solid #b9eff6; }

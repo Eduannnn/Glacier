@@ -54,10 +54,10 @@ def show_recovery(app, report):
     heading.setProperty("glacierHeading", True)
     header.addWidget(heading)
     header.addStretch()
-    verify_title = f"Verify generation {report['generation']}?"
+    verify_title = f"Verify safe generation ({report['generation']})"
     verify = QPushButton(verify_title)
     verify.setAutoDefault(False)
-    verify.setMinimumWidth(158)
+    verify.setMinimumWidth(196)
     verify.setProperty("glacierPrimary", True)
     header.addWidget(verify)
     dismiss = QPushButton("×")
@@ -99,6 +99,9 @@ def show_recovery(app, report):
     actions.addWidget(view)
     actions.addWidget(copy)
     actions.addStretch()
+    dismiss_button = QPushButton("Dismiss")
+    dismiss_button.clicked.connect(dialog.accept)
+    actions.addWidget(dismiss_button)
     feedback = QLabel()
     feedback.setWordWrap(True)
     layout.addWidget(feedback)
@@ -115,21 +118,27 @@ def show_recovery(app, report):
     confirmation = QTimer(dialog)
     confirmation.setSingleShot(True)
 
+    def set_confirmation_style(confirming):
+        verify.setProperty("glacierDestructive", confirming)
+        verify.setText("Confirm verification?" if confirming else verify_title)
+        verify.style().unpolish(verify)
+        verify.style().polish(verify)
+
     def reset_confirmation():
-        verify.setText(verify_title)
+        set_confirmation_style(False)
         feedback.clear()
 
     confirmation.timeout.connect(reset_confirmation)
 
     def verify_generation():
         if not confirmation.isActive():
-            verify.setText("Confirm verification?")
+            set_confirmation_style(True)
             feedback.setText(f"Confirm to keep generation {report['generation']} as the latest verified "
                              f"generation and remove {subject.lower()} from the boot menu.")
             confirmation.start(12000)
             return
         confirmation.stop()
-        verify.setText(verify_title)
+        set_confirmation_style(False)
         verify.setEnabled(False)
         feedback.setText("Waiting for administrator authentication and boot menu cleanup…")
         executor = ThreadPoolExecutor(max_workers=1)
