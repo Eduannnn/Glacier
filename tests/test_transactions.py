@@ -326,10 +326,12 @@ class TransactionTests(unittest.TestCase):
         atomic_json(self.store.channel_config, {"baseUrl": "https://ota.example:8443/channels/stable/"})
         self.store.apply("select-release-channel", "beta")
         self.assertEqual(self.store.release_channel_url().geturl(), "https://ota.example:8443/channels/beta/")
+        self.assertEqual(self.store.view()["osUpdateChannel"], "beta")
         atomic_json(self.store.downloaded_lock, self.store.fake_lock)
         self.store.apply("select-release-channel", "stable")
         self.assertFalse(self.store.downloaded_lock.exists())
         self.assertEqual(self.store.release_channel_url().geturl(), "https://ota.example:8443/channels/stable/")
+        self.assertEqual(self.store.view()["osUpdateChannel"], "stable")
         self.assertEqual(self.store.channel_config.stat().st_mode & 0o777, 0o644)
         with self.assertRaises(ValueError):
             self.store.apply("select-release-channel", "https://other.example/beta/")

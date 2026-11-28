@@ -1,9 +1,6 @@
 """Serve the update helper invoked by Steam's native System settings."""
-import json
 import sys
 import time
-from pathlib import Path
-from urllib.parse import urlsplit
 
 from client import request
 
@@ -12,21 +9,15 @@ CHANNEL_LABELS = {"stable": "Glacier Stable", "beta": "Glacier Beta"}
 
 
 def channel_command(action):
-    try:
-        config = json.loads(Path("/etc/nixos/releases/channel.json").read_text())
-        channel = urlsplit(config["baseUrl"]).path.rstrip("/").rsplit("/", 1)[-1]
-    except FileNotFoundError:
-        return 0
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        print(str(error), file=sys.stderr)
-        return 1
-    if action == "-c":
-        print(CHANNEL_LABELS.get(channel, channel))
-    elif action == "-l":
-        # Steam hides a custom option when it is not the current branch.
-        alternative = {"stable": "beta", "beta": "rel"}.get(channel)
-        if alternative:
-            print(alternative)
+    if action in ("-c", "-l"):
+        channel = request("status")["osUpdateChannel"]
+        if action == "-c":
+            label = CHANNEL_LABELS.get(channel, channel)
+        else:
+            # Steam hides a custom option when it is not the current branch.
+            label = {"stable": "beta", "beta": "rel"}.get(channel)
+        if label:
+            print(label)
     else:
         targets = {"rel": "stable", "stable": "stable", "beta": "beta"}
         targets.update({label.lower(): name for name, label in CHANNEL_LABELS.items()})

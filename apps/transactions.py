@@ -285,7 +285,11 @@ class Store:
         running_lock = self.active_lock(active)
         revision = lock_revision(running_lock)
         update = None
+        channel = None
         try:
+            base = self.release_channel_url()
+            if base:
+                channel = base.path.rstrip("/").rsplit("/", 1)[-1] or None
             latest = self.latest_release()
             if latest and release_epoch(latest) > release_epoch(running_lock):
                 update = lock_revision(latest)
@@ -310,6 +314,7 @@ class Store:
             "release": revision,
             "update": update,
             "updateChannel": self.channel_config.is_file(),
+            "osUpdateChannel": channel,
         }
 
     def run(self, *args, capture=False):
