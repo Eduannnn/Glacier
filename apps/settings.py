@@ -1,14 +1,16 @@
 """Desktop settings client. All privileged work happens in the system service."""
 import sys
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import available_timezones
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QProgressBar, QPushButton, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from appearance import apply_appearance
 from client import request
 from preferences import FIELDS, validate
 
@@ -30,7 +32,8 @@ class Preferences(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("System Preferences")
-        self.resize(630, 520)
+        self.resize(760, 640)
+        self.setMinimumSize(520, 440)
         self.executor = ThreadPoolExecutor(max_workers=2)
         self.results = Results()
         self.results.received.connect(self.receive)
@@ -43,8 +46,13 @@ class Preferences(QWidget):
         self.tabs = QTabWidget()
         preferences = QWidget()
         panel = QVBoxLayout(preferences)
-        form = QFormLayout()
-        panel.addLayout(form)
+        panel.setContentsMargins(20, 20, 20, 20)
+        panel.setSpacing(14)
+        groups = {
+            "System": ("hostname", "timezone", "locale", "keyboard", "bluetooth", "ssh"),
+            "Gaming and display": ("autoLogin", "defaultSession", "graphicsDriver", "adaptiveSync"),
+            "Apps and services": ("decky", "sunshine", "lutris", "vlc", "automaticUpdates"),
+        }
         labels = {
             "hostname": "Hostname", "timezone": "Time zone", "locale": "Language",
             "keyboard": "Keyboard layout", "bluetooth": "Bluetooth service",
@@ -54,27 +62,69 @@ class Preferences(QWidget):
             "autoLogin": "Sign in to Linux automatically", "defaultSession": "Default graphical session",
             "graphicsDriver": "Graphics driver", "adaptiveSync": "Gamescope adaptive sync",
         }
-        for key, label in labels.items():
-            field = FIELDS[key]
-            if field.get("type") == "boolean":
-                control = QCheckBox()
-            elif key == "timezone" or "enum" in field:
-                control = QComboBox()
-                control.setEditable(key == "timezone")
-                control.addItems(sorted(available_timezones()) if key == "timezone" else field["enum"])
-            else:
-                control = QLineEdit()
-            self.fields[key] = control
-            form.addRow(label, control)
+        for title, keys in groups.items():
+            group = QGroupBox(title)
+            form = QFormLayout(group)
+            form.setVerticalSpacing(10)
+            panel.addWidget(group)
+            for key in keys:
+                self.add_preference(form, key, labels[key])
         panel.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(preferences)
+        page = QWidget()
+        preferences_layout = QVBoxLayout(page)
+        preferences_layout.addWidget(scroll)
         row = QHBoxLayout()
-        panel.addLayout(row)
-        self.apply_button = button("Apply changes", self.apply, row)
+        row.addStretch()
+        preferences_layout.addLayout(row)
         self.undo = button("Discard edits", self.fill, row)
-        self.tabs.addTab(preferences, "Preferences")
+        self.apply_button = button("Apply changes", self.apply, row)
+        self.tabs.addTab(page, "Preferences")
 
+        self.build_maintenance()
+
+        self.state = QLabel("Connecting to the system settings service…")
+        self.state.setWordWrap(True)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.hide()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        heading = QLabel("System Preferences")
+        heading.setStyleSheet("font-size: 22px; font-weight: 600;")
+        layout.addWidget(heading)
+        layout.addWidget(self.tabs)
+        layout.addWidget(self.state)
+        layout.addWidget(self.progress)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(1500)
+        self.controls()
+        self.poll()
+
+    def add_preference(self, form, key, label):
+        field = FIELDS[key]
+        if field.get("type") == "boolean":
+            control = QCheckBox()
+        elif key == "timezone" or "enum" in field:
+            control = QComboBox()
+            control.setEditable(key == "timezone")
+            control.addItems(sorted(available_timezones()) if key == "timezone" else field["enum"])
+        else:
+            control = QLineEdit()
+        self.fields[key] = control
+        form.addRow(label, control)
+
+    def build_maintenance(self):
         maintenance = QWidget()
-        actions = QVBoxLayout(maintenance)
+        page = QVBoxLayout(maintenance)
+        page.setContentsMargins(20, 20, 20, 20)
+        page.setSpacing(14)
+        updates = QGroupBox("System updates")
+        actions = QVBoxLayout(updates)
+        page.addWidget(updates)
         self.release = QLabel()
         self.update_label = QLabel()
         self.update_label.setWordWrap(True)
@@ -90,28 +140,16 @@ class Preferences(QWidget):
                                      lambda: self.change("select-release-channel", self.channels.currentData()), actions)
         self.check_button = button("Check for updates", lambda: self.change("check-update"), actions)
         self.update_button = button("Prepare update", lambda: self.change("update"), actions)
+        recovery = QGroupBox("Recovery")
+        actions = QVBoxLayout(recovery)
+        page.addWidget(recovery)
         actions.addWidget(QLabel("Choose a generation to start on the next restart."))
         actions.addWidget(self.generation)
         self.rollback = button("Restore selected generation", self.do_rollback, actions)
         self.reset = button("Restore default preferences", self.do_reset, actions)
         self.cancel = button("Cancel pending restart change", lambda: self.change("cancel"), actions)
-        actions.addStretch()
+        page.addStretch()
         self.tabs.addTab(maintenance, "Updates and Recovery")
-
-        self.state = QLabel("Connecting to the system settings service…")
-        self.state.setWordWrap(True)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
-        self.progress.hide()
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.tabs)
-        layout.addWidget(self.state)
-        layout.addWidget(self.progress)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.poll)
-        self.timer.start(1500)
-        self.controls()
-        self.poll()
 
     def submit(self, operation, payload=None):
         future = self.executor.submit(request, operation, payload, 3 if operation == "status" else 125)
@@ -247,7 +285,21 @@ class Preferences(QWidget):
         ) == QMessageBox.StandardButton.Yes
 
 
-app = QApplication(sys.argv)
+app = QApplication([sys.argv[0]])
+apply_appearance(app)
+if sys.argv[1:] == ["--boot-recovery"]:
+    generation = Path("/run/glacier-boot-recovery").read_text().strip()
+    dialog = QMessageBox()
+    dialog.setWindowTitle("Glacier boot recovery")
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setText(f"Glacier booted into the last safe generation (Generation {generation}).")
+    dialog.setInformativeText("The scheduled update did not complete. You can review it in System Preferences.\n\n"
+                              "Recovery report: /var/log/glacier/boot-recovery.log\n"
+                              "System journal: /var/log/journal/")
+    dialog.setDetailedText("Previous boot: journalctl -b -1\n"
+                           "Glacier update service: journalctl -u nixos-user-settings.service\n"
+                           "Current recovery service: journalctl -b -u glacier-boot-recovery.service")
+    sys.exit(dialog.exec())
 window = Preferences()
 window.show()
 sys.exit(app.exec())

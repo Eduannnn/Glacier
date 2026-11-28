@@ -15,6 +15,10 @@ in pkgs.stdenvNoCC.mkDerivation {
     cp ${../schema/preferences.py} "$out/libexec/preferences.py"
     cp ${../schema/settings.schema.json} "$out/libexec/settings.schema.json"
     ${pkgs.lib.concatMapStringsSep "\n" (file: ''cp ${file} "$out/libexec/${builtins.baseNameOf file}"'') files}
+    ${pkgs.lib.optionalString gui ''
+      cp ${./appearance.py} "$out/libexec/appearance.py"
+      cp ${../modules/glacier-icon.svg} "$out/libexec/glacier-icon.svg"
+    ''}
     makeWrapper ${python}/bin/python3 "$out/bin/$name" \
       --add-flags "$out/libexec/main.py" \
       --set PYTHONTZPATH ${pkgs.tzdata}/share/zoneinfo \

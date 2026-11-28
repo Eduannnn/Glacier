@@ -56,7 +56,7 @@ let
     desktopName = "System Preferences";
     comment = "NixOS updates, startup preferences and recovery";
     exec = lib.getExe gui;
-    icon = "preferences-system";
+    icon = "glacier-launcher";
     categories = [ "System" "Settings" ];
   };
   policy = pkgs.writeTextDir "share/polkit-1/actions/org.nixos.user-settings.policy" ''
@@ -117,6 +117,19 @@ in {
       SocketUser = "root";
       SocketGroup = "wheel";
       RemoveOnStop = true;
+    };
+  };
+  systemd.services.glacier-boot-recovery = {
+    description = "Reconcile Glacier boot generations before login";
+    wantedBy = [ "graphical.target" ];
+    before = [ "display-manager.service" "nixos-user-settings.service" ];
+    after = [ "local-fs.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${lib.getExe backend} reconcile";
+      StateDirectory = "user-settings";
+      StateDirectoryMode = "0700";
+      LogsDirectory = "glacier";
     };
   };
   systemd.services.nixos-user-settings = {

@@ -1,5 +1,12 @@
 { config, lib, pkgs, ... }:
 let
+  recoveryNotice = pkgs.writeShellScript "glacier-recovery-notice" ''
+    test -r /run/glacier-boot-recovery || exit 0
+    state="''${XDG_STATE_HOME:-$HOME/.local/state}/nixos-graphical-session/$(cat /proc/sys/kernel/random/boot_id)"
+    mkdir -p "$state"
+    mkdir "$state/recovery-notified" 2>/dev/null || exit 0
+    exec /run/current-system/sw/bin/system-preferences --boot-recovery
+  '';
   glacierAppearance = pkgs.runCommand "glacier-plasma-appearance" { } ''
     wallpaper="$out/share/wallpapers/Glacier"
     theme="$out/share/plasma/look-and-feel/org.glacier.desktop"
@@ -11,8 +18,22 @@ let
     chmod u+w "$theme/contents/defaults" "$theme/contents/layouts/org.kde.plasma.desktop-layout.js"
     printf '\n' >> "$theme/contents/layouts/org.kde.plasma.desktop-layout.js"
     cat ${./glacier-launcher-icon.js} >> "$theme/contents/layouts/org.kde.plasma.desktop-layout.js"
-    install -Dm644 ${./glacier-launcher-icon.js} "$out/share/plasma/shells/org.kde.plasma.desktop/contents/updates/org.glacier.launcher-icon.js"
-    install -Dm644 ${./glacier-icon.svg} "$out/share/icons/hicolor/scalable/apps/glacier-launcher.svg"
+    cat >> "$theme/contents/layouts/org.kde.plasma.desktop-layout.js" <<'JS'
+    for (const panel of panels()) {
+        for (const widget of panel.widgets("org.kde.plasma.icontasks")) {
+            widget.currentConfigGroup = ["General"];
+            const launchers = widget.readConfig("launchers", "preferred://browser,preferred://filemanager");
+            const bazaar = "applications:io.github.kolunmi.Bazaar.desktop";
+            if (!launchers.split(",").includes(bazaar)) {
+                widget.writeConfig("launchers", launchers ? launchers + "," + bazaar : bazaar);
+            }
+        }
+    }
+    JS
+    install -Dm644 ${./glacier-launcher-icon.js} "$out/share/plasma/shells/org.kde.plasma.desktop/contents/updates/org.glacier.launcher-icon-v2.js"
+    mkdir -p "$out/share/icons/hicolor/scalable/apps"
+    cp ${./glacier-icon.svg} "$out/share/icons/hicolor/scalable/apps/glacier-launcher.svg"
+    sed 's/viewBox="0 0 165 140"/viewBox="-35 -47.5 235 235"/' ${./glacier-icon.svg} > "$out/share/icons/hicolor/scalable/apps/glacier-kickoff.svg"
     substituteInPlace "$theme/contents/defaults" --replace-fail 'Image=Next' 'Image=Glacier'
     printf '%s\n' '{"KPackageStructure":"Plasma/LookAndFeel","KPlugin":{"Id":"org.glacier.desktop","Name":"Glacier"}}' > "$theme/metadata.json"
   '';
@@ -27,6 +48,14 @@ in {
 
     [KDE]
     LookAndFeelPackage=org.glacier.desktop
+  '';
+
+  environment.etc."xdg/autostart/glacier-recovery-notice.desktop".text = ''
+    [Desktop Entry]
+    Type=Application
+    Name=Glacier boot recovery
+    Exec=${recoveryNotice}
+    OnlyShowIn=KDE;
   '';
 
   services.flatpak.enable = true;

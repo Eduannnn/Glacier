@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
+from appearance import apply_appearance
 from preferences import FIELDS, validate
 
 BACKEND = os.environ["NIXOS_INSTALLATION_BACKEND"]
@@ -197,6 +198,7 @@ class Installer(QWidget):
 
 
 app = QApplication(sys.argv)
+apply_appearance(app)
 window = Installer()
 window.show()
 sys.exit(app.exec())

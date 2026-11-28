@@ -419,12 +419,21 @@ class Store:
         self.prune_pending.unlink()
         sync_parent(self.prune_pending)
 
+    def supports_boot_trial(self):
+        return Path("/sys/firmware/efi/efivars").is_dir()
+
+    def clear_boot_trial(self):
+        self.run("bootctl", "set-oneshot", "")
+        self.run("bootctl", "set-default", "")
+
     def restore(self, journal):
         base = checked_system(Path(journal["base"]))
         self.set_profile(journal["baseGeneration"])
         if self.profile.resolve() != base:
             raise ValueError("The previous system profile could not be restored.")
         self.boot(base)
+        if journal.get("trial"):
+            self.clear_boot_trial()
 
     def recover(self):
         # Called once per service start and at boot, before accepting requests.
@@ -444,12 +453,26 @@ class Store:
                 return
             if journal.get("target") == str(active) and not same_boot:
                 number = self.number_for(active)
+                if journal.get("trial"):
+                    self.clear_boot_trial()
                 self.commit(active, number)
                 self.finish_recovery(active)
                 self.status("idle", f"Generation {number} is running.")
                 return
             if journal["phase"] != "building" and active == Path(journal["base"]):
                 self.restore(journal)
+                if not same_boot and journal["phase"] == "scheduled" and self.profile == PROFILE:
+                    notice = Path("/run/glacier-boot-recovery")
+                    notice.write_text(str(journal["baseGeneration"]) + "\n")
+                    notice.chmod(0o644)
+                    report = Path("/var/log/glacier/boot-recovery.log")
+                    try:
+                        with report.open("a") as stream:
+                            stream.write(f'Boot {self.boot_session()}: restored Generation {journal["baseGeneration"]} '
+                                         f'after the scheduled Generation {journal["targetGeneration"]} did not complete.\n')
+                        report.chmod(0o644)
+                    except OSError:
+                        logging.exception("Could not save the boot recovery report")
             self.align(active)
             self.finish_recovery(active)
             self.status("error", "The scheduled generation was not started. The running generation was retained.")
@@ -560,9 +583,16 @@ class Store:
                     self.set_profile(number)
                 if self.profile.resolve() != target:
                     raise ValueError("The candidate profile did not point to the expected generation.")
+                trial = self.supports_boot_trial()
+                if trial:
+                    journal["trial"] = True
+                    atomic_json(self.journal, journal)
+                    self.run("bootctl", "set-default", f'nixos-generation-{journal["baseGeneration"]}.conf')
                 self.boot(target)
                 journal.update(phase="scheduled", targetGeneration=number)
                 atomic_json(self.journal, journal)
+                if trial:
+                    self.run("bootctl", "set-oneshot", f"nixos-generation-{number}.conf")
                 self.status("scheduled", f"Generation {number} is ready. Restart when convenient.")
             except Exception:
                 if journal["phase"] != "building":

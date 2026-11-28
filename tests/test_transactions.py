@@ -60,6 +60,9 @@ class FakeSystem(Store):
         identity = json.dumps([settings, lock], sort_keys=True).encode()
         return self.system(hashlib.sha256(identity).hexdigest()[:16], settings, lock)
 
+    def supports_boot_trial(self):
+        return False
+
     def run(self, *args, capture=False):
         if args[0] != "nix-env":
             raise AssertionError(args)
@@ -277,6 +280,25 @@ class TransactionTests(unittest.TestCase):
         self.store.reboot()
         self.assertEqual(self.store.selected_number(), 2)
         self.assertEqual(read_json(self.store.settings)["hostname"], "lounge")
+
+    def test_trial_keeps_previous_generation_as_firmware_default(self):
+        real_run = self.store.run
+        bootctl = Mock()
+        def run(*args, **kwargs):
+            if args[0] == "bootctl":
+                return bootctl(*args[1:])
+            return real_run(*args, **kwargs)
+
+        with patch.object(self.store, "supports_boot_trial", return_value=True), patch.object(self.store, "run", side_effect=run):
+            self.store.apply("apply", {"hostname": "lounge"})
+            self.assertEqual(bootctl.call_args_list[0].args, ("set-default", "nixos-generation-1.conf"))
+            self.assertEqual(bootctl.call_args_list[1].args, ("set-oneshot", "nixos-generation-2.conf"))
+            self.store.reboot(selected=self.store.first)
+
+        self.assertEqual(self.store.selected_number(), 1)
+        self.assertFalse(self.store.journal.exists())
+        self.assertEqual(bootctl.call_args_list[-2].args, ("set-oneshot", ""))
+        self.assertEqual(bootctl.call_args_list[-1].args, ("set-default", ""))
 
     def test_boot_menu_rollback_restores_snapshot_and_default(self):
         self.store.apply("apply", {"hostname": "lounge"})
