@@ -80,6 +80,8 @@ def show_recovery(app, report):
     layout.addLayout(actions)
     view = QPushButton("View diagnostic logs")
     copy = QPushButton("Copy diagnostic information")
+    view.setMinimumWidth(174)
+    copy.setMinimumWidth(214)
     verify.setEnabled(type(attempted) is int and bool(report.get("bootId")) and not report.get("verified"))
     actions.setSpacing(0)
     actions.addWidget(view)
