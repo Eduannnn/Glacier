@@ -26,4 +26,5 @@ if [[ "$mode" == gaming ]]; then
 fi
 
 export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE
+"$RESTORE_GAMEMODE_SHORTCUT" >/dev/null || true
 exec "$PLASMA_WAYLAND"

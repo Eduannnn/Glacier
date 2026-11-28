@@ -18,6 +18,8 @@ FEATURES = {
     "adaptive-sync": ("adaptiveSync", "Adaptive sync", "Use variable refresh in Gaming Mode where supported"),
 }
 ACTIONS = (
+    ("restore-gamemode-shortcut", "Restore Gaming Mode shortcut",
+     "Put Return to Gaming Mode back on the Plasma desktop", ("restore-gamemode-shortcut",)),
     ("check", "Check for updates", "Check the current signed OTA channel", ("check",)),
     ("update", "Install an update", "Prepare the available update for the next reboot", ("update",)),
     ("channel", "Change update channel", "Choose Glacier Stable or Glacier Beta", ("channel", None)),
@@ -123,6 +125,8 @@ def run(action, target=None):
         mutate("patch", {FEATURES[target][0]: action == "enable"})
     elif action == "set":
         mutate("patch", parse_changes(target))
+    elif action == "restore-gamemode-shortcut":
+        subprocess.run(["restore-gamemode-shortcut"], check=True)
     elif action == "status":
         show_status(request("status"))
     elif action == "pending":

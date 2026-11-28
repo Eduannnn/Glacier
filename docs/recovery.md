@@ -34,4 +34,6 @@ If an update loses power before the new generation runs, choose the running or p
 
 ## Gaming Mode and graphics
 
+Glacier restores the **Return to Gaming Mode** shortcut when Plasma starts. If you delete it during a session, run `gslr restore-gamemode-shortcut` or select **Restore Gaming Mode shortcut** in `gslr --choose`.
+
 If Gamescope exits unexpectedly, the session opens Plasma. Use **Return to Gaming Mode** to retry. When Plasma also fails, use the console or the boot menu. On NVIDIA, try a booted known-good generation first. For display instability, turn off Gamescope adaptive sync and try a fixed display refresh rate. Switch the driver profile only after saving work and confirming you can reach the boot menu. Do not remove Steam's configuration directory to troubleshoot a graphics failure. [Valve Gamescope](https://github.com/ValveSoftware/gamescope) · [NVIDIA DRM modifier issue](https://github.com/ValveSoftware/gamescope/issues/2081)

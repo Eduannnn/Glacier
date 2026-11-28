@@ -7,11 +7,31 @@ let
     runtimeInputs = with pkgs; [ coreutils procps kdePackages.qttools ];
     text = builtins.readFile ./session-select.sh;
   };
+  restoreShortcut = pkgs.writeShellApplication {
+    name = "restore-gamemode-shortcut";
+    runtimeInputs = with pkgs; [ coreutils xdg-user-dirs ];
+    text = ''
+      desktop="$(xdg-user-dir DESKTOP)"
+      if [[ "$desktop" == "$HOME" || "$desktop" != /* ]]; then
+        desktop="$HOME/Desktop"
+      fi
+      mkdir -p -- "$desktop"
+      destination="$desktop/Return to Gaming Mode.desktop"
+      if [[ ! -e "$destination" && ! -L "$destination" ]]; then
+        temporary="$(mktemp -- "$desktop/.gaming-mode.XXXXXXXX")"
+        trap 'rm -- "$temporary"' EXIT
+        install -m 0755 ${shortcut}/share/applications/return-to-gaming-mode.desktop "$temporary"
+        ln -T -- "$temporary" "$destination"
+      fi
+      printf "%s\n" "$destination"
+    '';
+  };
   dispatcher = pkgs.writeShellApplication {
     name = "graphical-session";
     runtimeInputs = with pkgs; [ coreutils systemd procps ];
     text = ''
       export SESSION_DEFAULT=${lib.escapeShellArg preferences.defaultSession}
+      export RESTORE_GAMEMODE_SHORTCUT=${lib.getExe restoreShortcut}
       export PLASMA_WAYLAND=${lib.getExe' pkgs.kdePackages.plasma-workspace "startplasma-wayland"}
     '' + builtins.readFile ./graphical-session.sh;
   };
@@ -24,7 +44,7 @@ let
   shortcut = pkgs.makeDesktopItem {
     name = "return-to-gaming-mode";
     desktopName = "Return to Gaming Mode";
-    exec = "${lib.getExe selector} gamescope";
+    exec = "/run/current-system/sw/bin/steamos-session-select gamescope";
     icon = "steam";
     categories = [ "Game" ];
   };
@@ -55,5 +75,5 @@ in {
     defaultSession = "graphical-session";
     sessionPackages = [ session ];
   };
-  environment.systemPackages = [ selector shortcut pkgs.mangohud ];
+  environment.systemPackages = [ selector shortcut restoreShortcut pkgs.mangohud ];
 }
