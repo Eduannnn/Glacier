@@ -1,4 +1,4 @@
-# NixOS gaming system
+# Glacier
 
 An x86-64 UEFI installer and NixOS 26.05 system that starts Valve's Steam Gamepad UI in a standalone Gamescope session. KDE Plasma provides Desktop Mode. System Preferences prepares native NixOS system generations, and the Linux account password authorises privileged changes.
 

@@ -1,5 +1,5 @@
 {
-  description = "NixOS installation and Steam Gaming Mode configuration";
+  description = "Glacier installer and Steam Gaming Mode configuration";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
   outputs = { self, nixpkgs }:
