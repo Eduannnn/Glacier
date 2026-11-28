@@ -215,35 +215,15 @@ class Store:
 
     def release_channel_url(self):
         if not self.channel_config.is_file():
-            return None
+            return urlsplit("https://updates.glacieros.org/stable/") if self.channel_key.is_file() else None
         configured = read_json(self.channel_config)
         if (not isinstance(configured, dict) or set(configured) != {"baseUrl"}
                 or not isinstance(configured["baseUrl"], str)):
             raise ValueError("The configured release channel is invalid.")
-        base = urlsplit(configured["baseUrl"])
-        if base.scheme != "https" or not base.hostname or base.username or base.query or base.fragment:
-            raise ValueError("The release channel requires a plain HTTPS base address.")
-        return base
-
-    def migrate_release_endpoint(self):
-        if not self.channel_key.is_file():
-            return
-        try:
-            base = self.release_channel_url()
-            channel = "stable"
-            if base is not None:
-                if base.netloc not in {"gameos.local:8443", "192.168.1.106:8443"}:
-                    return
-                channel = base.path.strip("/")
-                if channel not in {"stable", "beta", "development"}:
-                    return
-            public = urlsplit(f"https://updates.glacieros.org/{channel}/")
-            self.check_release(quiet=True, endpoint=public)
-            atomic_json(self.channel_config, {"baseUrl": public.geturl()}, mode=0o644)
-            return True
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            logging.warning("Glacier OTA endpoint migration deferred: %s", error)
-        return False
+        if not re.fullmatch(r"https://updates\.glacieros\.org/(stable|beta|development)/",
+                            configured["baseUrl"]):
+            raise ValueError("Glacier OTA requires a public channel on updates.glacieros.org.")
+        return urlsplit(configured["baseUrl"])
 
     def select_release_channel(self, channel):
         base = self.release_channel_url()
@@ -262,11 +242,10 @@ class Store:
     def refresh_release(self):
         with self.take_lock():
             if not self.journal.exists():
-                if not self.migrate_release_endpoint():
-                    self.check_release(quiet=True)
+                self.check_release(quiet=True)
 
-    def check_release(self, *, quiet=False, endpoint=None):
-        base = endpoint or self.release_channel_url()
+    def check_release(self, *, quiet=False):
+        base = self.release_channel_url()
         if base is None:
             return
         if not quiet:
@@ -274,7 +253,7 @@ class Store:
         with tempfile.TemporaryDirectory(prefix="release-", dir=self.root) as directory:
             path = Path(directory)
             url = base.geturl().rstrip("/")
-            curl = ("curl", "--proto", "=https", "--silent", "--show-error",
+            curl = ("curl", "--disable", "--proto", "=https", "--silent", "--show-error",
                     "--max-time", "30", "--max-filesize", "65536")
             status = self.run(*curl, "--write-out", "%{http_code}", "--output",
                               str(path / "flake.lock"), f"{url}/flake.lock", capture=True)
@@ -369,7 +348,7 @@ class Store:
             "releaseVersion": release_version(installed),
             "update": update,
             "updateVersion": update_version,
-            "updateChannel": self.channel_config.is_file(),
+            "updateChannel": channel is not None,
             "osUpdateChannel": channel,
         }
 
@@ -709,8 +688,7 @@ class Store:
                     raise ValueError("No newer maintainer-tested release is available.")
                 settings = current
             elif operation == "check-update":
-                if not self.migrate_release_endpoint():
-                    self.check_release()
+                self.check_release()
                 self.status("idle", "Finished checking for a tested release.")
                 return
             elif operation == "rollback":

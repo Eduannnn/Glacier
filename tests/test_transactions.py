@@ -378,9 +378,24 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(self.store.view()["release"], "a" * 40)
         self.assertEqual(self.store.view()["settings"]["hostname"], "lounge")
 
+    def test_ota_rejects_alternate_endpoints_before_contacting_them(self):
+        self.store.channel_config.parent.mkdir()
+        urls = (
+            "https://192.168.1.106:8443/beta/", "https://gameos.local:8443/beta/",
+            "https://updates.glacieros.org.evil.example/beta/",
+            "https://updates.glacieros.org:8443/beta/", "https://updates.glacieros.org/beta/../stable/",
+            "https://updates.glacieros.org/beta/?other=1",
+        )
+        with patch.object(self.store, "run") as run:
+            for url in urls:
+                atomic_json(self.store.channel_config, {"baseUrl": url})
+                with self.subTest(url=url), self.assertRaisesRegex(ValueError, "public channel"):
+                    self.store.check_release()
+            run.assert_not_called()
+
     def test_empty_https_channel_reports_no_update(self):
         self.store.channel_config.parent.mkdir()
-        atomic_json(self.store.channel_config, {"baseUrl": "https://ota.example/stable/"})
+        atomic_json(self.store.channel_config, {"baseUrl": "https://updates.glacieros.org/stable/"})
         with patch.object(self.store, "run", return_value="404") as run:
             self.store.apply("check-update", None)
         run.assert_called_once()
@@ -390,14 +405,14 @@ class TransactionTests(unittest.TestCase):
 
     def test_switching_from_beta_cannot_offer_its_cached_update_on_stable(self):
         self.store.channel_config.parent.mkdir()
-        atomic_json(self.store.channel_config, {"baseUrl": "https://ota.example:8443/channels/stable/"})
+        atomic_json(self.store.channel_config, {"baseUrl": "https://updates.glacieros.org/stable/"})
         self.store.apply("select-release-channel", "beta")
-        self.assertEqual(self.store.release_channel_url().geturl(), "https://ota.example:8443/channels/beta/")
+        self.assertEqual(self.store.release_channel_url().geturl(), "https://updates.glacieros.org/beta/")
         self.assertEqual(self.store.view()["osUpdateChannel"], "beta")
         atomic_json(self.store.downloaded_lock, self.store.fake_lock)
         self.store.apply("select-release-channel", "stable")
         self.assertFalse(self.store.downloaded_lock.exists())
-        self.assertEqual(self.store.release_channel_url().geturl(), "https://ota.example:8443/channels/stable/")
+        self.assertEqual(self.store.release_channel_url().geturl(), "https://updates.glacieros.org/stable/")
         self.assertEqual(self.store.view()["osUpdateChannel"], "stable")
         self.assertEqual(self.store.channel_config.stat().st_mode & 0o777, 0o644)
         with self.assertRaises(ValueError):
