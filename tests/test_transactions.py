@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(SOURCE / "apps"), str(SOURCE / "schema"), str(SOURCE / "installer")]
 from backend import Request
-from glsr import main as glsr_main, parse_changes
+from glss import main as glss_main, parse_changes
 from install import partitions, write_system
 from preferences import decode, validate
 from release_source import decode_source
@@ -93,8 +93,8 @@ class FakeSystem(Store):
 
 class PreferencesTests(unittest.TestCase):
     def test_cli_batches_validated_preferences(self):
-        with patch("glsr.mutate") as mutate:
-            self.assertEqual(glsr_main(["set", "decky=on", "adaptive-sync=off", "vlc=true"]), 0)
+        with patch("glss.mutate") as mutate:
+            self.assertEqual(glss_main(["set", "decky=on", "adaptive-sync=off", "vlc=true"]), 0)
         mutate.assert_called_once_with("patch", {"decky": True, "adaptiveSync": False, "vlc": True})
         for args in (["ssh=maybe"], ["decky=on", "decky=off"], ["schemaVersion=1"]):
             with self.subTest(args=args), self.assertRaises(ValueError):

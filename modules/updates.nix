@@ -32,15 +32,16 @@ let
   '';
   cli = (import ../apps/package.nix {
     inherit pkgs;
-    name = "glsr";
-    entry = ../apps/glsr.py;
+    name = "glss";
+    entry = ../apps/glss.py;
     files = [ ../apps/client.py ];
     tools = with pkgs; [ fzf polkit power-profiles-daemon xdg-utils ];
   }).overrideAttrs {
     postInstall = ''
-      ln -s glsr "$out/bin/glacier"
-      ln -s glsr "$out/bin/gclr"
-      ln -s glsr "$out/bin/gslr"
+      ln -s glss "$out/bin/glacier"
+      ln -s glss "$out/bin/gclr"
+      ln -s glss "$out/bin/gslr"
+      ln -s glss "$out/bin/glsr"
     '';
   };
   gui = import ../apps/package.nix {

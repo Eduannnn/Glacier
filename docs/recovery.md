@@ -26,7 +26,7 @@ If a restart change is still pending while the working system is running, use `s
 
 ## Reset system preferences
 
-Run `glsr --choose` to browse actions in GLSR (Glacier Linux System Recovery), or `glsr --help` for commands. `gslr`, `gclr`, and `glacier` are aliases for `glsr`. For example, `glsr set decky=on sunshine=on` prepares both changes in one generation. Use `glsr status` or `glsr pending` to see what is running and what will change after restart. `glsr power performance` uses the machine's native power profile where supported. CLI system changes use the active local administrator's Polkit authentication.
+Run `glss --choose` to browse actions in GLSS (Glacier Linux System Setup), or `glss --help` for commands. `glsr`, `gslr`, `gclr`, and `glacier` are aliases for `glss`. For example, `glss set decky=on sunshine=on` prepares both changes in one generation. Use `glss status` or `glss pending` to see what is running and what will change after restart. `glss power performance` uses the machine's native power profile where supported. CLI system changes use the active local administrator's Polkit authentication.
 
 Use **Restore default preferences** in System Preferences, or run `sudo nixos-user-settings reset` from the console. The system builds a default configuration with the original install selections and schedules it for your next restart. Rollback and reset preserve home directories, Steam libraries and credentials, saves and caches, Sunshine pairing, Bluetooth pairings, and NetworkManager profiles.
 
@@ -34,6 +34,6 @@ If an update loses power before the new generation runs, choose the running or p
 
 ## Gaming Mode and graphics
 
-Glacier restores the **Return to Gaming Mode** shortcut when Plasma starts. If you delete it during a session, run `glsr restore-gamemode-shortcut` or select **Restore Gaming Mode shortcut** in `glsr --choose`.
+Glacier restores the **Return to Gaming Mode** shortcut when Plasma starts. If you delete it during a session, run `glss restore-gamemode-shortcut` or select **Restore Gaming Mode shortcut** in `glss --choose`.
 
 If Gamescope exits unexpectedly, the session opens Plasma. Use **Return to Gaming Mode** to retry. When Plasma also fails, use the console or the boot menu. On NVIDIA, try a booted known-good generation first. For display instability, turn off Gamescope adaptive sync and try a fixed display refresh rate. Switch the driver profile only after saving work and confirming you can reach the boot menu. Do not remove Steam's configuration directory to troubleshoot a graphics failure. [Valve Gamescope](https://github.com/ValveSoftware/gamescope) · [NVIDIA DRM modifier issue](https://github.com/ValveSoftware/gamescope/issues/2081)
