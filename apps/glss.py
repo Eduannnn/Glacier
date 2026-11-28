@@ -6,7 +6,7 @@ import subprocess
 import sys
 from contextlib import contextmanager
 
-from client import request
+from client import available_update, request
 from preferences import FIELDS, validate
 
 FEATURES = {
@@ -107,15 +107,16 @@ def print_pending(view):
 
 def show_status(view):
     info = os.uname()
-    print(f"Glacier · {info.nodename} · Linux {info.release}")
+    version = view.get("releaseVersion") or "(version unavailable)"
+    print(f"Glacier {version} · {info.nodename} · Linux {info.release}")
     print(f"Generation {view['current']} · NixOS pin {view['release'][:12]}")
     channel = view.get("osUpdateChannel")
     print(f"OS channel: {('Glacier ' + channel.title()) if channel else 'unconfigured'}")
     for key, title, _ in FEATURES.values():
         print(f"{title}: {'enabled' if view['settings'][key] else 'disabled'}")
-    update = view.get("update")
-    if update:
-        print("Available update: " + update[:12])
+    if available_update(view):
+        version = view.get("updateVersion")
+        print(f"Available update: Glacier {version}" if version else "Glacier update available.")
     print(view["status"]["message"])
     print_pending(view)
 

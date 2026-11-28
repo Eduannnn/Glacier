@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from preferences import decode, validate
-from release_source import SOURCE_LIMIT, decode_source, write_source
+from release_source import SOURCE_LIMIT, decode_source, release_version, write_source
 
 ROOT = Path("/var/lib/user-settings")
 CORE = Path("/etc/nixos")
@@ -195,9 +195,8 @@ class Store:
         decode_source(release["source"].encode("utf-8"), release["manifest"])
         return release
 
-    def offered_source(self, active):
+    def offered_source(self, active, installed):
         candidate = self.source_release(self.downloaded_source)
-        installed = self.source_release(active / "glacier-source.json")
         if candidate is None:
             return None
         if installed and candidate["manifest"]["sourceSequence"] <= installed["manifest"]["sourceSequence"]:
@@ -296,17 +295,21 @@ class Store:
         running_lock = self.active_lock(active)
         revision = lock_revision(running_lock)
         update = None
+        installed = None
+        update_version = None
         channel = None
         try:
+            installed = self.source_release(active / "glacier-source.json")
             base = self.release_channel_url()
             if base:
                 channel = base.path.rstrip("/").rsplit("/", 1)[-1] or None
             latest = self.latest_release()
             if latest and release_epoch(latest) > release_epoch(running_lock):
                 update = lock_revision(latest)
-            source_update = self.offered_source(active)
+            source_update = self.offered_source(active, installed)
             if source_update:
                 update = source_update["manifest"]["sourceSha256"]
+                update_version = release_version(source_update)
         except (OSError, ValueError):
             update = "invalid"
         journal = read_json(self.journal) if self.journal.exists() else None
@@ -334,7 +337,9 @@ class Store:
                 if pending_effective and pending_effective.is_file() else {},
             "status": status,
             "release": revision,
+            "releaseVersion": release_version(installed),
             "update": update,
+            "updateVersion": update_version,
             "updateChannel": self.channel_config.is_file(),
             "osUpdateChannel": channel,
         }
@@ -600,7 +605,7 @@ class Store:
                         return
                     self.check_release()
                 latest = self.latest_release()
-                source_update = self.offered_source(active)
+                source_update = self.offered_source(active, released_source)
                 if source_update:
                     released_source = source_update
                     source_changed = True
@@ -668,7 +673,9 @@ class Store:
                 atomic_json(self.journal, journal)
                 if trial:
                     self.run("bootctl", "set-oneshot", f"nixos-generation-{number}.conf")
-                self.status("scheduled", f"Generation {number} is ready. Restart when convenient.")
+                version = release_version(released_source) if source_changed else None
+                ready = f"Glacier {version}" if version else f"Generation {number}"
+                self.status("scheduled", f"{ready} is ready. Restart when convenient.")
             except Exception:
                 if journal["phase"] != "building":
                     # Keep the journal if restoring the bootloader also fails.

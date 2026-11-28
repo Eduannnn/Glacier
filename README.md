@@ -10,6 +10,13 @@ An x86-64 UEFI installer and NixOS 26.05 system that starts Valve's Steam Gamepa
 
 The installer bundles the base Mesa and NVIDIA open-driver system closures. First Steam sign-in, Steam client updates, additional Flatpaks and some installation configurations need internet access. The update interface uses a maintainer-staged lock or a configured signed release channel.
 
+## Release versions
+
+Glacier's signed OTA releases use [Semantic Versioning](https://semver.org/), starting with
+`0.1.0-beta.1` on Glacier Beta. System Preferences and `glss status` show the Glacier
+release version. NixOS generation numbers identify boot entries for recovery. Changing
+a preference can create another generation of the same Glacier release.
+
 ## Repository layout
 
 | Location | Purpose |

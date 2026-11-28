@@ -192,6 +192,7 @@ class Preferences(QWidget):
         actions = QVBoxLayout(updates)
         page.insertWidget(1, updates)
         self.release = QLabel()
+        self.running_generation = QLabel()
         self.update_label = QLabel()
         self.update_label.setWordWrap(True)
         self.generation = QComboBox()
@@ -210,6 +211,7 @@ class Preferences(QWidget):
         recovery.setProperty("glacierTitled", True)
         actions = QVBoxLayout(recovery)
         page.insertWidget(2, recovery)
+        actions.addWidget(self.running_generation)
         actions.addWidget(QLabel("Choose a generation to start on the next restart."))
         actions.addWidget(self.generation)
         self.rollback = button("Restore selected generation", self.do_rollback, actions)
@@ -261,7 +263,9 @@ class Preferences(QWidget):
         if self.loaded != generation:
             self.fill()
             self.loaded = generation
-        self.release.setText(f'NixOS revision {result["release"][:12]} · running generation {generation}')
+        version = result.get("releaseVersion")
+        self.release.setText(f"Glacier {version}" if version else "Glacier · version unavailable")
+        self.running_generation.setText(f"Running generation {generation}")
         update = result["update"]
         self.update_notice.setVisible(bool(available_update(result)))
         if result["pending"]:
@@ -269,7 +273,8 @@ class Preferences(QWidget):
         elif update == "invalid":
             self.update_label.setText("The staged release has an invalid lock file.")
         elif update:
-            self.update_label.setText(f"Glacier update available ({update[:12]}).")
+            version = result.get("updateVersion")
+            self.update_label.setText(f"Glacier {version} is available." if version else "Glacier update available.")
         else:
             self.update_label.setText("No newer tested release is staged.")
         verified = result.get("latestVerifiedGeneration")

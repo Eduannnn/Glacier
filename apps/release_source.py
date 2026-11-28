@@ -10,6 +10,26 @@ SOURCE_FILES = {"flake.nix", "configuration.nix", "hardware-configuration.nix"}
 SOURCE_DIRS = {"apps", "modules", "installer", "schema"}
 
 
+SEMVER = re.compile(
+    r"v?((?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)"
+)
+
+
+def release_version(release):
+    if not release:
+        return None
+    tag = release["manifest"].get("version")
+    match = SEMVER.fullmatch(tag) if isinstance(tag, str) else None
+    if not match:
+        return None
+    identifiers = (match[2] or "").split(".")
+    if any(item.isdigit() and len(item) > 1 and item.startswith("0") for item in identifiers):
+        return None
+    return match[1]
+
+
 def decode_source(data, manifest):
     version = manifest.get("sourceSequence")
     if type(version) is not int or version <= 0:

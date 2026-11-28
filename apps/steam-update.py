@@ -2,7 +2,7 @@
 import sys
 import time
 
-from client import request
+from client import available_update, request
 
 
 CHANNEL_LABELS = {"stable": "Glacier Stable", "beta": "Glacier Beta"}
@@ -61,8 +61,9 @@ def main(arguments):
             if stage == "error":
                 raise ValueError(status["message"])
             if checking and stage == "idle":
-                if result["update"]:
-                    print(f"Update available: {result['update'][:12]}")
+                if available_update(result):
+                    version = result.get("updateVersion")
+                    print(f"Update available: Glacier {version}" if version else "Glacier update available")
                     return 0
                 return 7
             if not checking:

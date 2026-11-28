@@ -15,7 +15,7 @@ from backend import Request
 from glss import main as glss_main, parse_changes
 from install import partitions, write_system
 from preferences import decode, validate
-from release_source import decode_source
+from release_source import decode_source, release_version
 from transactions import Store, atomic_json, lock_revision, read_json
 
 
@@ -379,15 +379,27 @@ class TransactionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.apply("select-release-channel", "https://other.example/beta/")
 
+    def test_release_version_handles_legacy_and_semantic_tags(self):
+        for tag in (None, "glacier-ota-beta-20261128.18", "v01.0.0", "v0.1.0-beta.01"):
+            self.assertIsNone(release_version({"manifest": {"version": tag}}))
+        self.assertEqual(release_version({"manifest": {"version": "v1.2.3+build.01"}}), "1.2.3+build.01")
+
     def test_source_update_with_same_pin_and_digest_validation(self):
         files = {name: "{}" for name in ("flake.nix", "configuration.nix", "hardware-configuration.nix")}
         source = json.dumps(files)
-        manifest = {"sourceSequence": 1, "sourceSha256": hashlib.sha256(source.encode()).hexdigest()}
+        manifest = {"sourceSequence": 1, "sourceSha256": hashlib.sha256(source.encode()).hexdigest(),
+                    "version": "v0.1.0-beta.1"}
         release = {"source": source, "manifest": manifest, "lock": self.store.fake_lock}
         atomic_json(self.store.downloaded_source, release)
         self.assertEqual(self.store.view()["update"], manifest["sourceSha256"])
+        self.assertEqual(self.store.view()["updateVersion"], "0.1.0-beta.1")
+        self.assertIsNone(self.store.view()["releaseVersion"])
         atomic_json(self.store.first / "glacier-source.json", release)
-        self.assertIsNone(self.store.view()["update"])
+        view = self.store.view()
+        self.assertIsNone(view["update"])
+        self.assertIsNone(view["updateVersion"])
+        self.assertEqual(view["releaseVersion"], "0.1.0-beta.1")
+        self.assertEqual(view["current"], 1)
         with self.assertRaisesRegex(ValueError, "does not match"):
             decode_source((source + "\n").encode(), manifest)
         files["modules/../escape.nix"] = "{}"

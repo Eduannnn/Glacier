@@ -10,12 +10,15 @@ from client import available_update, request
 def main():
     marker = Path(os.environ["STATE_DIRECTORY"]) / "last-update"
     try:
-        update = available_update(request("status"))
+        status = request("status")
+        update = available_update(status)
         if not update or (marker.exists() and marker.read_text().strip() == update):
             return
+        version = status.get("updateVersion")
+        title = f"Glacier {version} is available" if version else "Glacier update available"
         subprocess.run(
             ["notify-send", "--app-name=Glacier", "--icon=glacier-launcher",
-             "Glacier update available", "Open System Preferences → Updates and recovery to prepare it."],
+             title, "Open System Preferences → Updates and recovery to prepare it."],
             check=True, timeout=8,
         )
         pending = marker.with_suffix(".tmp")
