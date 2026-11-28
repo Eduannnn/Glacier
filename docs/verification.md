@@ -7,8 +7,14 @@ The build host was an M2 MacBook Air. Nix builds ran inside an emulated x86-64 D
 | Check | Result |
 | --- | --- |
 | Full system evaluation | The Mesa and NVIDIA open profiles evaluated. A populated candidate snapshot also evaluated with the NVIDIA 580 profile, Sunshine, automatic updates, a different locale and time zone, and Desktop Mode startup. |
-| Settings tests | 13 tests passed. They cover schema validation and migration, a rejected unauthorised request, update and rollback bookkeeping, failed build and boot preparation, interruption and reboot reconciliation, concurrent writes, resetting and cancelling, missing or corrupted JSON, and sentinel files for Steam and other user state. Native generation operations are simulated in these tests. |
+| Settings tests | 15 tests passed. They cover schema validation and migration, a rejected unauthorised request, update and rollback bookkeeping, failed build and boot preparation, interruption and reboot reconciliation, concurrent writes, resetting and cancelling, missing or corrupted JSON, sentinel files for Steam and other user state, and installer partition lookup and mount regression checks. Native generation operations are simulated in these tests. |
 | Graphical packages | Both Qt entry points started in an offscreen Linux check. |
+
+## Build and UEFI media
+
+- The final x86-64 image built with both the Mesa and NVIDIA-open system closures. A build-time inspection verified the default preference snapshot in both installed-system outputs.
+- SHA-256 agreed between the Linux build guest and the delivered 4.8 GiB ISO. A second checksum verification of the delivered file passed.
+- The full ISO booted under OVMF in a QEMU x86-64 machine. The graphical installer opened in Plasma, left the target unselected, showed the disposable virtual NVMe disk's model, capacity and hardware identifier, and required both typed and dialog confirmation before partitioning.
 
 ## Hardware checks
 

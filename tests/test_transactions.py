@@ -10,8 +10,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(SOURCE / "apps"), str(SOURCE / "schema")]
+sys.path[:0] = [str(SOURCE / "apps"), str(SOURCE / "schema"), str(SOURCE / "installer")]
 from backend import Request
+from install import partitions, write_system
 from preferences import decode, validate
 from transactions import Store, atomic_json, lock_revision, read_json
 
@@ -105,6 +106,34 @@ class PreferencesTests(unittest.TestCase):
         lock["nodes"]["nixpkgs"]["locked"]["owner"] = "other"
         with self.assertRaisesRegex(ValueError, "release"):
             lock_revision(lock)
+
+
+class InstallerTests(unittest.TestCase):
+    def test_partition_lookup_requests_the_device_tree(self):
+        disk = "/dev/nvme0n1"
+        response = {"blockdevices": [{"path": disk, "partn": None, "children": [
+            {"path": disk + "p1", "partn": 1},
+            {"path": disk + "p2", "partn": 2},
+        ]}]}
+        with patch("install.output", return_value=json.dumps(response)) as lsblk:
+            self.assertEqual(partitions(disk), {"1": disk + "p1", "2": disk + "p2"})
+        self.assertIn("--tree", lsblk.call_args.args)
+
+
+    def test_install_mounts_the_new_filesystems_by_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parts = {"1": "/dev/nvme0n1p1", "2": "/dev/nvme0n1p2"}
+            def stop_after_mount(*args, **kwargs):
+                if args[:3] == ("mount", "-t", "vfat"):
+                    raise RuntimeError("stop after mount")
+            with patch("install.partitions", return_value=parts), patch(
+                "install.run", side_effect=stop_after_mount,
+            ) as command:
+                with self.assertRaisesRegex(RuntimeError, "stop after mount"):
+                    write_system("/dev/nvme0n1", root, "testplayer", "", {}, "mesa")
+            command.assert_any_call("mount", "-t", "ext4", parts["2"], str(root))
+            command.assert_any_call("mount", "-t", "vfat", parts["1"], str(root / "boot"))
 
 
 class ProtocolTests(unittest.TestCase):

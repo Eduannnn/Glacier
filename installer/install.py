@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlencode
 
 from preferences import FIELDS, decode, validate
 
@@ -76,8 +77,13 @@ def detect_graphics():
 
 
 def partitions(target):
-    result = json.loads(output("lsblk", "--json", "--paths", "--output", "PATH,PARTN", target))
-    return {str(row["partn"]): row["path"] for row in walk(result["blockdevices"][0]) if row["partn"]}
+    result = json.loads(output(
+        "lsblk", "--json", "--tree", "--paths", "--output", "PATH,PARTN", target,
+    ))
+    parts = {str(row["partn"]): row["path"] for row in walk(result["blockdevices"][0]) if row["partn"] is not None}
+    if set(parts) != {"1", "2"}:
+        raise ValueError("The new EFI and root partitions did not appear on the selected disk.")
+    return parts
 
 
 def install(request):
@@ -130,10 +136,10 @@ def write_system(target, root, username, hashed, settings, graphics):
     esp, system = parts["1"], parts["2"]
     run("mkfs.fat", "-F", "32", esp)
     run("mkfs.ext4", "-F", system)
-    run("mount", system, str(root))
+    run("mount", "-t", "ext4", system, str(root))
     try:
         (root / "boot").mkdir()
-        run("mount", esp, str(root / "boot"))
+        run("mount", "-t", "vfat", esp, str(root / "boot"))
         config = root / "etc/nixos"
         shutil.copytree(SOURCE, config, symlinks=True, ignore=shutil.ignore_patterns(".git", ".github", "result*"))
         for directory, subdirs, files in os.walk(config):
@@ -159,10 +165,14 @@ def write_system(target, root, username, hashed, settings, graphics):
         password_file = secret / "password"
         with os.fdopen(os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
             stream.write(hashed + "\n")
+        pin = decode((config / "flake.lock").read_bytes())["nodes"]["nixpkgs"]["locked"]
+        cached_input = f"path:{NIXPKGS.resolve()}?" + urlencode({
+            key: pin[key] for key in ("rev", "narHash", "lastModified")
+        })
         print("Building the installed system", flush=True)
         system_path = output(
             "nix", "build", "--no-link", "--print-out-paths", "--no-write-lock-file",
-            "--override-input", "nixpkgs", f"path:{NIXPKGS.resolve()}",
+            "--override-input", "nixpkgs", cached_input,
             f"path:{config}#nixosConfigurations.installed.config.system.build.toplevel",
         ).strip()
         if not re.fullmatch(r"/nix/store/[a-z0-9]{32}-nixos-system-[^/\n]+", system_path):
