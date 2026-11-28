@@ -43,6 +43,26 @@ def apply_appearance(app):
         }
         QPushButton[glacierDestructive="true"]:hover:enabled { background-color: #922737; }
         QPushButton[glacierDestructive="true"]:focus { border-color: #ffffff; }
+        #preferencesSidebar {
+            background: #111f2a; border-right: 1px solid #294454;
+        }
+        #preferencesSidebar QLineEdit {
+            background: #09151f; border: 1px solid #345060; border-radius: 7px;
+            color: #eaf3f6; placeholder-text-color: #a0b4c2; padding: 7px 8px;
+        }
+        #preferencesSidebar QLineEdit:focus { border-color: #b9eff6; }
+        #preferencesSidebar QListWidget { background: transparent; border: 0; outline: 0; }
+        #preferencesSidebar QListWidget::item {
+            border: 1px solid transparent; border-radius: 6px; padding-left: 8px;
+        }
+        #preferencesSidebar QListWidget::item:hover { background: #1a303f; }
+        #preferencesSidebar QListWidget::item:selected {
+            background: #1a3949; border-left: 3px solid #8bdaeb; color: #d6faff; padding-left: 6px;
+        }
+        #preferencesSidebar QListWidget::item:focus { border-top-color: #79acbe; border-bottom-color: #79acbe; }
+        #preferencesContent QScrollArea, #preferencesContent QWidget[glacierSection="true"] { background: #0b151f; }
+        #preferencesContent QGroupBox { margin-top: 0; padding: 0; }
+        #preferencesContent QGroupBox[glacierTitled="true"] { margin-top: 9px; padding: 10px; }
         QLabel[glacierHeading="true"] { font-size: 21px; font-weight: 600; }
         QTabBar::tab { padding: 7px 13px; }
         QTabBar::tab:selected { color: #b9eff6; border-bottom: 2px solid #b9eff6; }
@@ -50,19 +70,22 @@ def apply_appearance(app):
 
 
 class TitleBar(QWidget):
-    def __init__(self, window, action, resizable):
+    def __init__(self, window, resizable, brand):
         super().__init__(window)
         self.setProperty("glacierTitleBar", True)
         self.resizable = resizable
         row = QHBoxLayout(self)
         row.setContentsMargins(14, 8, 8, 8)
-        title = QLabel(window.windowTitle())
+        if brand:
+            logo = QLabel()
+            logo.setPixmap(window.windowIcon().pixmap(26, 26))
+            logo.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            row.addWidget(logo)
+        title = QLabel(brand or window.windowTitle())
         title.setProperty("glacierHeading", True)
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.addWidget(title)
         row.addStretch()
-        if action is not None:
-            row.addWidget(action)
         if resizable:
             self.add_control(row, "−", "Minimize", window.showMinimized)
             self.add_control(row, "□", "Maximize or restore", self.toggle_maximized)
@@ -99,7 +122,7 @@ class TitleBar(QWidget):
             super().mouseDoubleClickEvent(event)
 
 
-def window_layout(window, action=None, resizable=False):
+def window_layout(window, *, resizable=False, brand=None):
     window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
     shell = QVBoxLayout(window)
     shell.setContentsMargins(0, 0, 0, 0)
@@ -109,7 +132,7 @@ def window_layout(window, action=None, resizable=False):
     frame_layout = QVBoxLayout(frame)
     frame_layout.setContentsMargins(1, 1, 1, 1)
     frame_layout.setSpacing(0)
-    frame_layout.addWidget(TitleBar(window, action, resizable))
+    frame_layout.addWidget(TitleBar(window, resizable, brand))
     content = QVBoxLayout()
     frame_layout.addLayout(content, 1)
     if resizable:

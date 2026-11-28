@@ -3,10 +3,11 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import available_timezones
 
-from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QFrame, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton,
+    QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from appearance import apply_appearance, window_layout
@@ -31,9 +32,9 @@ def button(title, callback, parent):
 class Preferences(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("System Preferences")
-        self.resize(760, 640)
-        self.setMinimumSize(520, 440)
+        self.setWindowTitle("Glacier System Preferences")
+        self.resize(880, 600)
+        self.setMinimumSize(620, 440)
         self.executor = ThreadPoolExecutor(max_workers=2)
         self.results = Results()
         self.results.received.connect(self.receive)
@@ -43,11 +44,37 @@ class Preferences(QWidget):
         self.loaded = None
         self.fields = {}
 
-        self.tabs = QTabWidget()
-        preferences = QWidget()
-        panel = QVBoxLayout(preferences)
-        panel.setContentsMargins(20, 20, 20, 20)
-        panel.setSpacing(14)
+        layout = window_layout(self, resizable=True, brand="Glacier")
+        layout.setContentsMargins(0, 0, 0, 0)
+        split = QHBoxLayout()
+        split.setSpacing(0)
+        layout.addLayout(split, 1)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("preferencesSidebar")
+        sidebar.setFixedWidth(198)
+        split.addWidget(sidebar)
+        navigation = QVBoxLayout(sidebar)
+        navigation.setContentsMargins(12, 16, 12, 10)
+        navigation.setSpacing(12)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Find a setting")
+        self.search.setAccessibleName("Find a setting")
+        self.search.setClearButtonEnabled(True)
+        navigation.addWidget(self.search)
+        self.sections = QListWidget()
+        self.sections.setAccessibleName("Settings sections")
+        self.sections.setSpacing(3)
+        navigation.addWidget(self.sections, 1)
+
+        main = QVBoxLayout()
+        main.setContentsMargins(24, 19, 24, 12)
+        main.setSpacing(12)
+        split.addLayout(main, 1)
+        self.pages = QStackedWidget()
+        self.pages.setObjectName("preferencesContent")
+        main.addWidget(self.pages, 1)
+
         groups = {
             "System": ("hostname", "timezone", "locale", "keyboard", "bluetooth", "ssh"),
             "Gaming and display": ("autoLogin", "defaultSession", "graphicsDriver", "adaptiveSync"),
@@ -63,44 +90,79 @@ class Preferences(QWidget):
             "graphicsDriver": "Graphics driver", "adaptiveSync": "Gamescope adaptive sync",
         }
         for title, keys in groups.items():
-            group = QGroupBox(title)
+            panel = self.add_section(title, " ".join(labels[key] for key in keys))
+            group = QGroupBox()
             form = QFormLayout(group)
-            form.setVerticalSpacing(10)
-            panel.addWidget(group)
+            form.setContentsMargins(16, 15, 16, 15)
+            form.setVerticalSpacing(14)
+            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+            panel.insertWidget(panel.count() - 1, group)
             for key in keys:
                 self.add_preference(form, key, labels[key])
-        panel.addStretch()
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(preferences)
-        page = QWidget()
-        preferences_layout = QVBoxLayout(page)
-        preferences_layout.addWidget(scroll)
-        row = QHBoxLayout()
-        row.addStretch()
-        preferences_layout.addLayout(row)
-        self.undo = button("Discard edits", self.fill, row)
-        self.apply_button = button("Apply changes", self.apply, row)
-        self.apply_button.setProperty("glacierPrimary", True)
-        self.tabs.addTab(page, "Preferences")
 
         self.build_maintenance()
+        self.no_matches = QLabel("No settings match your search.")
+        self.no_matches.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pages.addWidget(self.no_matches)
+        self.sections.currentRowChanged.connect(self.select_section)
+        self.search.textChanged.connect(self.filter_sections)
+        self.sections.setCurrentRow(0)
 
         self.state = QLabel("Connecting to the system settings service…")
         self.state.setWordWrap(True)
+        main.addWidget(self.state)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.hide()
-        layout = window_layout(self, resizable=True)
-        layout.setContentsMargins(20, 18, 20, 16)
-        layout.addWidget(self.tabs)
-        layout.addWidget(self.state)
-        layout.addWidget(self.progress)
+        main.addWidget(self.progress)
+        row = QHBoxLayout()
+        row.addStretch()
+        main.addLayout(row)
+        self.undo = button("Discard edits", self.fill, row)
+        self.apply_button = button("Apply changes", self.apply, row)
+        self.apply_button.setProperty("glacierPrimary", True)
+
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(1500)
         self.controls()
         self.poll()
+
+    def add_section(self, title, keywords):
+        item = QListWidgetItem(title)
+        item.setSizeHint(QSize(0, 37))
+        item.setData(Qt.ItemDataRole.UserRole, f"{title} {keywords}".casefold())
+        self.sections.addItem(item)
+        page = QWidget()
+        page.setProperty("glacierSection", True)
+        panel = QVBoxLayout(page)
+        panel.setContentsMargins(0, 0, 2, 1)
+        panel.setSpacing(14)
+        heading = QLabel(title)
+        heading.setProperty("glacierHeading", True)
+        panel.addWidget(heading)
+        panel.addStretch()
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(page)
+        self.pages.addWidget(scroll)
+        return panel
+
+    def select_section(self, row):
+        self.pages.setCurrentIndex(row if row >= 0 else self.pages.count() - 1)
+
+    def filter_sections(self, query):
+        terms = query.casefold().split()
+        visible = []
+        for row in range(self.sections.count()):
+            item = self.sections.item(row)
+            match = all(term in item.data(Qt.ItemDataRole.UserRole) for term in terms)
+            item.setHidden(not match)
+            if match:
+                visible.append(row)
+        if self.sections.currentRow() not in visible:
+            self.sections.setCurrentRow(visible[0] if visible else -1)
 
     def add_preference(self, form, key, label):
         field = FIELDS[key]
@@ -116,13 +178,11 @@ class Preferences(QWidget):
         form.addRow(label, control)
 
     def build_maintenance(self):
-        maintenance = QWidget()
-        page = QVBoxLayout(maintenance)
-        page.setContentsMargins(20, 20, 20, 20)
-        page.setSpacing(14)
+        page = self.add_section("Updates and recovery", "channel release rollback generation reset")
         updates = QGroupBox("System updates")
+        updates.setProperty("glacierTitled", True)
         actions = QVBoxLayout(updates)
-        page.addWidget(updates)
+        page.insertWidget(1, updates)
         self.release = QLabel()
         self.update_label = QLabel()
         self.update_label.setWordWrap(True)
@@ -139,15 +199,14 @@ class Preferences(QWidget):
         self.check_button = button("Check for updates", lambda: self.change("check-update"), actions)
         self.update_button = button("Prepare update", lambda: self.change("update"), actions)
         recovery = QGroupBox("Recovery")
+        recovery.setProperty("glacierTitled", True)
         actions = QVBoxLayout(recovery)
-        page.addWidget(recovery)
+        page.insertWidget(2, recovery)
         actions.addWidget(QLabel("Choose a generation to start on the next restart."))
         actions.addWidget(self.generation)
         self.rollback = button("Restore selected generation", self.do_rollback, actions)
         self.reset = button("Restore default preferences", self.do_reset, actions)
         self.cancel = button("Cancel pending restart change", lambda: self.change("cancel"), actions)
-        page.addStretch()
-        self.tabs.addTab(maintenance, "Updates and Recovery")
 
     def submit(self, operation, payload=None):
         future = self.executor.submit(request, operation, payload, 3 if operation == "status" else 125)
@@ -295,5 +354,5 @@ if sys.argv[1:] == ["--boot-recovery"]:
     sys.exit(show_recovery(app, report))
 window = Preferences()
 window.show()
-window.tabs.setFocus()
+window.sections.setFocus()
 sys.exit(app.exec())
