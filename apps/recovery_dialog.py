@@ -50,8 +50,12 @@ def show_recovery(app, report):
     verify.setMinimumWidth(196)
     verify.setProperty("glacierPrimary", True)
     layout = window_layout(dialog)
-    layout.setContentsMargins(22, 14, 22, 18)
+    layout.setContentsMargins(0, 14, 0, 18)
     layout.setSpacing(12)
+    content = QVBoxLayout()
+    content.setContentsMargins(22, 0, 22, 0)
+    content.setSpacing(12)
+    layout.addLayout(content)
     attempted = report.get("attemptedGeneration")
     subject = f"Generation {attempted}" if type(attempted) is int else "The scheduled generation"
     card = QFrame()
@@ -63,7 +67,7 @@ def show_recovery(app, report):
     details.addWidget(active)
     failed_entry = QLabel(f"Startup did not complete: {subject}")
     details.addWidget(failed_entry)
-    layout.addWidget(card)
+    content.addWidget(card)
 
     summary = (
         f"{subject} did not complete startup. Glacier booted into the last known safe "
@@ -72,11 +76,12 @@ def show_recovery(app, report):
     )
     message = QLabel(summary)
     message.setWordWrap(True)
-    layout.addWidget(message)
+    content.addWidget(message)
     paths = QLabel(f"Recovery report: {REPORT}\nSystem journal: {JOURNAL}/")
     paths.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    layout.addWidget(paths)
+    content.addWidget(paths)
     actions = QHBoxLayout()
+    actions.setContentsMargins(22, 0, 0, 0)
     layout.addLayout(actions)
     view = QPushButton("View diagnostic logs")
     copy = QPushButton("Copy diagnostic information")
@@ -87,10 +92,12 @@ def show_recovery(app, report):
     actions.addWidget(view)
     actions.addSpacing(12)
     actions.addWidget(copy)
+    actions.addSpacing(1)  # Match the frame border on the right.
     actions.addStretch()
     actions.addWidget(verify)
     actions.addStretch()
     feedback = QLabel()
+    feedback.setContentsMargins(22, 0, 22, 0)
     feedback.setWordWrap(True)
     layout.addWidget(feedback)
 
