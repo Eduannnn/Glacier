@@ -3,7 +3,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import available_timezones
 
-from PyQt6.QtCore import QObject, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QSignalBlocker, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
     QFrame, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton,
@@ -151,7 +151,35 @@ class Preferences(QWidget):
         return panel
 
     def select_section(self, row):
-        self.pages.setCurrentIndex(row if row >= 0 else self.pages.count() - 1)
+        previous = self.pages.currentIndex()
+        destination = row if row >= 0 else self.pages.count() - 1
+        if previous == destination:
+            self.controls()
+            return
+        keys = self.section_fields()
+        if keys != self.applied_section and self.section_changes(keys):
+            prompt = QMessageBox(self)
+            prompt.setWindowTitle("Unsaved changes")
+            prompt.setText("You have unsaved changes on this page.")
+            save = prompt.addButton("Save changes", QMessageBox.ButtonRole.AcceptRole)
+            discard = prompt.addButton("Discard changes", QMessageBox.ButtonRole.DestructiveRole)
+            cancel = prompt.addButton(QMessageBox.StandardButton.Cancel)
+            prompt.setEscapeButton(cancel)
+            prompt.setDefaultButton(save)
+            prompt.exec()
+            choice = prompt.clickedButton()
+            if choice is discard:
+                self.fill(keys)
+            elif choice is not save or not self.apply():
+                if self.sections.item(previous).isHidden():
+                    with QSignalBlocker(self.search):
+                        self.search.clear()
+                    for index in range(self.sections.count()):
+                        self.sections.item(index).setHidden(False)
+                with QSignalBlocker(self.sections):
+                    self.sections.setCurrentRow(previous)
+                return
+        self.pages.setCurrentIndex(destination)
         self.controls()
 
     def filter_sections(self, query):
@@ -167,11 +195,14 @@ class Preferences(QWidget):
             self.sections.setCurrentRow(visible[0] if visible else -1)
 
     def section_fields(self):
-        row = self.sections.currentRow()
+        row = self.pages.currentIndex()
         return self.preference_sections[row] if 0 <= row < len(self.preference_sections) else ()
 
     def open_updates(self):
-        self.search.clear()
+        with QSignalBlocker(self.search):
+            self.search.clear()
+        for row in range(self.sections.count()):
+            self.sections.item(row).setHidden(False)
         self.sections.setCurrentRow(self.update_section)
 
     def add_preference(self, form, key, label):
@@ -353,18 +384,26 @@ class Preferences(QWidget):
         self.apply_button.setVisible(editing)
         self.progress.setVisible(self.waiting or busy)
 
+    def section_changes(self, keys):
+        if not self.current:
+            return {}
+        original = self.current["settings"]
+        return {key: self.field_value(key) for key in keys
+                if key in original and self.field_value(key) != original[key]}
+
     def apply(self):
         keys = self.section_fields()
-        original = self.current["settings"]
-        values = {key: self.field_value(key) for key in keys if self.field_value(key) != original[key]}
+        values = self.section_changes(keys)
         if not values:
-            return
+            return False
         try:
             validate(self.current["preferences"] | values)
             self.applied_section = keys
             self.change("patch", values)
         except ValueError as exc:
             QMessageBox.warning(self, "Check preferences", str(exc))
+            return False
+        return True
 
     def do_restart(self):
         if self.confirm("Restart Glacier now to apply the prepared changes? Save your work first."):
