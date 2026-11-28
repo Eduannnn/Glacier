@@ -18,4 +18,6 @@ The build host was an M2 MacBook Air. Nix builds ran inside an emulated x86-64 D
 
 ## Hardware checks
 
-A physical GTX 1660 Ti, AMD GPU, Intel GPU, Bluetooth controller, and Moonlight client were unavailable. Gamescope hardware acceleration, NVIDIA flicker or scaling, refresh and frame-limit controls, controller input and Steam PIN behaviour, and Sunshine capture and NVENC require physical validation. Verify Steam's native session and power actions with the installed client before distributing to other users.
+A physical GTX 1660 Ti was tested after the ISO build, using NVIDIA 595.112.07 open kernel modules and an MSI MAG271C over DisplayPort. The test system selected 1080p at 144 Hz using a Gamescope saved mode. It also resumed from Steam Gaming Mode after enabling `hardware.nvidia.powerManagement.enable` in a test generation. Both settings were applied locally to that test generation.
+
+A temporary Gamescope scheduling priority boost improved reported frame rates in one ULTRAKILL test. The built-in NixOS priority option is still being tested. AMD and Intel GPUs, Steam PIN behaviour, controller support, and Sunshine capture and NVENC still need physical verification.
