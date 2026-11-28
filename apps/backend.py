@@ -15,7 +15,7 @@ from preferences import decode
 from transactions import Store
 
 ADDRESS = "/run/nixos-user-settings/backend.sock"
-MUTATIONS = {"apply", "reset", "update", "check-update", "rollback", "cancel"}
+MUTATIONS = {"apply", "patch", "reset", "update", "check-update", "rollback", "cancel", "select-release-channel"}
 STEAM_ACTIONS = {
     "steam-check-update": "check-update",
     "steam-update": "update",

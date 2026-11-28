@@ -17,6 +17,10 @@ let
     inherit (install) hostname timezone locale keyboard autoLogin;
     bluetooth = true;
     sunshine = false;
+    decky = false;
+    ssh = false;
+    lutris = false;
+    vlc = false;
     automaticUpdates = false;
     defaultSession = "gaming";
     graphicsDriver = "auto";
@@ -26,6 +30,7 @@ let
   snapshot = pkgs.writeText "settings.json" (builtins.toJSON raw);
 in {
   options.systemPreferences = {
+    requested = lib.mkOption { type = lib.types.attrs; readOnly = true; };
     resolved = lib.mkOption { type = lib.types.attrs; readOnly = true; };
     detectedGraphics = lib.mkOption {
       type = lib.types.enum [ "mesa" "nvidia-open" "nvidia-proprietary" ];
@@ -47,10 +52,12 @@ in {
       }
     ];
 
+    systemPreferences.requested = raw;
     systemPreferences.resolved = lib.mapAttrs (key: _: val key) defaults;
     system.systemBuilderCommands = ''
       ln -s ${snapshot} "$out/user-settings.json"
       ln -s ${../flake.lock} "$out/release-lock.json"
+      ln -s ${pkgs.writeText "effective-preferences.json" (builtins.toJSON { ssh = config.services.openssh.enable; })} "$out/effective-preferences.json"
     '' + lib.optionalString (builtins.pathExists ../glacier-source.json) ''
       ln -s ${../glacier-source.json} "$out/glacier-source.json"
     '';

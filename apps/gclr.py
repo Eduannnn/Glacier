@@ -1,0 +1,215 @@
+"""GCLR (Glacier Config & Linux Recovery)"""
+import argparse
+import os
+import select
+import subprocess
+import sys
+from contextlib import contextmanager
+
+from client import request
+from preferences import FIELDS, validate
+
+FEATURES = {
+    "decky": ("decky", "Decky Loader", "Extend Steam Gaming Mode with Decky plugins"),
+    "sunshine": ("sunshine", "Sunshine", "Stream games to Moonlight clients"),
+    "ssh": ("ssh", "SSH server", "Allow remote login with an SSH key"),
+    "lutris": ("lutris", "Lutris", "Install the Lutris game launcher"),
+    "vlc": ("vlc", "VLC", "Install the VLC media player"),
+    "adaptive-sync": ("adaptiveSync", "Adaptive sync", "Use variable refresh in Gaming Mode where supported"),
+}
+ACTIONS = (
+    ("check", "Check for updates", "Check the current signed OTA channel", ("check",)),
+    ("update", "Install an update", "Prepare the available update for the next reboot", ("update",)),
+    ("channel", "Change update channel", "Choose Glacier Stable or Glacier Beta", ("channel", None)),
+    ("pending", "Pending changes", "Show a staged generation and its preferences", ("pending",)),
+    ("rollback", "Rollback a generation", "Choose an earlier generation for the next reboot", ("rollback", None)),
+    ("status", "System information", "Show kernel, generation, release and feature status", ("status",)),
+    ("reset", "Reset preferences", "Restore defaults and keep personal data", ("reset",)),
+    ("power", "Change performance profile", "Use the system's native power profile service", ("power", None)),
+    ("sunshine-setup", "Open Sunshine setup", "Open Sunshine's local configuration and pairing page", ("sunshine-setup",)),
+)
+
+
+@contextmanager
+def terminal_auth():
+    if os.geteuid() == 0 or not sys.stdin.isatty():
+        yield
+        return
+    read_fd, write_fd = os.pipe()
+    agent = None
+    try:
+        try:
+            agent = subprocess.Popen(
+                ["pkttyagent", "--process", str(os.getpid()), "--notify-fd", str(write_fd), "--fallback"],
+                pass_fds=(write_fd,),
+            )
+        finally:
+            os.close(write_fd)
+        select.select([read_fd], [], [], 2)
+        yield
+    finally:
+        os.close(read_fd)
+        if agent:
+            agent.terminate()
+            agent.wait()
+
+
+def mutate(operation, payload=None):
+    with terminal_auth():
+        request(operation, payload, timeout=125)
+    print("Request accepted. The settings service will finish it in the background.")
+    print("Run gclr status to check progress.")
+
+
+def pick(choices, prompt):
+    result = subprocess.run(
+        ["fzf", "--prompt", prompt + "> ", "--height", "70%", "--layout=reverse",
+         "--no-multi", "--delimiter", "\t", "--with-nth", "2.."],
+        input="".join(f"{key}\t{description}\n" for key, description in choices),
+        text=True, stdout=subprocess.PIPE,
+    )
+    if result.returncode in (1, 130):
+        return None
+    result.check_returncode()
+    return result.stdout.partition("\t")[0]
+
+
+def parse_changes(values):
+    changes = {}
+    for entry in values:
+        name, separator, value = entry.partition("=")
+        key = FEATURES[name][0] if name in FEATURES else name
+        if not separator or key not in FIELDS or key == "schemaVersion" or key in changes:
+            raise ValueError(f"Invalid or duplicate preference: {entry}")
+        if FIELDS[key].get("type") == "boolean":
+            if value.lower() not in ("true", "false", "on", "off"):
+                raise ValueError(f"Use on or off for {name}.")
+            value = value.lower() in ("true", "on")
+        changes[key] = value
+    return {key: value for key, value in validate(changes).items() if key != "schemaVersion"}
+
+
+def print_pending(view):
+    if not view["pending"]:
+        print("No restart changes pending.")
+        return
+    print(f"Pending activation. {view['status']['message']}")
+    current = view["settings"]
+    raw = view.get("pendingSettings") or {}
+    defaults = view.get("defaults", {})
+    desired = defaults | raw | view.get("pendingEffectiveSettings", {})
+    for key in sorted(current.keys() & desired.keys()):
+        if desired[key] != current[key]:
+            print(f"  {key}: {current[key]} → {desired[key]}")
+
+
+def show_status(view):
+    info = os.uname()
+    print(f"Glacier · {info.nodename} · Linux {info.release}")
+    print(f"Generation {view['current']} · NixOS pin {view['release'][:12]}")
+    channel = view.get("osUpdateChannel")
+    print(f"OS channel: {('Glacier ' + channel.title()) if channel else 'unconfigured'}")
+    for key, title, _ in FEATURES.values():
+        print(f"{title}: {'enabled' if view['settings'][key] else 'disabled'}")
+    update = view.get("update")
+    if update:
+        print("Available update: " + update[:12])
+    print(view["status"]["message"])
+    print_pending(view)
+
+
+def run(action, target=None):
+    if action in ("enable", "disable"):
+        mutate("patch", {FEATURES[target][0]: action == "enable"})
+    elif action == "set":
+        mutate("patch", parse_changes(target))
+    elif action == "status":
+        show_status(request("status"))
+    elif action == "pending":
+        print_pending(request("status"))
+    elif action == "channel":
+        target = target or pick([("stable", "Glacier Stable · tested releases"),
+                                 ("beta", "Glacier Beta · early releases")], "Update channel")
+        if target:
+            mutate("select-release-channel", target)
+    elif action == "rollback":
+        view = request("status")
+        earlier = [g for g in view["generations"] if g["number"] < view["current"]]
+        if target is None:
+            if not earlier:
+                raise ValueError("No earlier system generation is available.")
+            target = max(item["number"] for item in earlier)
+        mutate("rollback", target)
+    elif action == "power":
+        target = target or pick([(name, title) for name, title in (
+            ("balanced", "Balanced"), ("performance", "Performance"), ("power-saver", "Power Saver")
+        )], "Power profile")
+        if target:
+            subprocess.run(["powerprofilesctl", "set", target], check=True)
+    elif action == "sunshine-setup":
+        if not request("status")["settings"]["sunshine"]:
+            raise ValueError("Enable Sunshine and restart before opening its setup page.")
+        subprocess.run(["xdg-open", "https://localhost:47990"], check=True)
+    else:
+        mutate({"check": "check-update"}.get(action, action))
+
+
+def choose():
+    view = request("status")
+    commands = {key: args for key, _, _, args in ACTIONS}
+    choices = [(key, f"{title} · {description}") for key, title, description, _ in ACTIONS]
+    generations = [g for g in view["generations"] if g["number"] != view["current"]]
+    for name, (key, title, description) in FEATURES.items():
+        enabled = view["settings"][key]
+        action = "disable" if enabled else "enable"
+        commands[name] = (action, name)
+        choices.append((name, f"{action.title()} {title} · {description}"))
+    selection = pick(choices, "GCLR (Glacier Config & Linux Recovery)")
+    if selection is None:
+        return
+    if selection == "rollback":
+        generation = pick([(str(g["number"]), f"Generation {g['number']} · {g['name']}")
+                           for g in generations], "Restore generation") if generations else None
+        if generation:
+            run("rollback", int(generation))
+        return
+    if selection == "reset" and pick([("reset", "Restore defaults and keep all personal files")],
+                                     "Confirm reset") is None:
+        return
+    run(*commands[selection])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="gclr", description=__doc__)
+    parser.add_argument("--choose", action="store_true", help="open a searchable action menu")
+    commands = parser.add_subparsers(dest="action")
+    for verb in ("enable", "disable"):
+        commands.add_parser(verb, help=f"{verb} an optional feature").add_argument("target", choices=FEATURES)
+    commands.add_parser("set", help="batch changes, e.g. set decky=on sunshine=on").add_argument("target", nargs="+")
+    for name, _, description, _ in ACTIONS:
+        command = commands.add_parser(name, help=description)
+        if name == "channel":
+            command.add_argument("target", choices=("stable", "beta"))
+        elif name == "rollback":
+            command.add_argument("target", type=int, nargs="?")
+        elif name == "power":
+            command.add_argument("target", choices=("balanced", "performance", "power-saver"))
+    commands.add_parser("cancel", help="discard the staged restart change")
+    args = parser.parse_args(argv)
+    if args.choose and args.action:
+        parser.error("--choose takes no subcommand")
+    try:
+        if args.choose:
+            choose()
+        elif args.action:
+            run(args.action, getattr(args, "target", None))
+        else:
+            parser.print_help()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"gclr: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -30,6 +30,17 @@ let
     ln -s ${steamChannel} "$out/bin/steamos-select-branch"
     ln -s ${steamChannel} "$out/bin/steamos-polkit-helpers/steamos-select-branch"
   '';
+  cli = (import ../apps/package.nix {
+    inherit pkgs;
+    name = "gclr";
+    entry = ../apps/gclr.py;
+    files = [ ../apps/client.py ];
+    tools = with pkgs; [ fzf polkit power-profiles-daemon xdg-utils ];
+  }).overrideAttrs {
+    postInstall = ''
+      ln -s gclr "$out/bin/glacier"
+    '';
+  };
   gui = import ../apps/package.nix {
     inherit pkgs;
     name = "system-preferences";
@@ -80,7 +91,7 @@ in {
   programs.steam.package = pkgs.steam.override {
     extraPkgs = _: [ steamUpdateHelpers ];
   };
-  environment.systemPackages = [ backend gui shortcut policy ]
+  environment.systemPackages = [ backend cli gui shortcut policy ]
     ++ lib.optional prefs.sunshine sunshineShortcut;
   security.polkit.package = pkgs.polkit;
   security.polkit.adminIdentities = [ "unix-group:wheel" ];

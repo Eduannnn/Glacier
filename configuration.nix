@@ -9,6 +9,7 @@
     ./modules/networking.nix
     ./modules/audio.nix
     ./modules/updates.nix
+    ./modules/decky.nix
   ] ++ lib.optional (builtins.pathExists ./site/default.nix) ./site/default.nix;
 
   system.stateVersion = "26.05";

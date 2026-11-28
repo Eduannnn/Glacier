@@ -102,7 +102,8 @@ def install(request):
     password = request["password"]
     if not isinstance(password, str) or not 8 <= len(password) <= 256 or "\n" in password or "\x00" in password:
         raise ValueError("Use a password of 8 to 256 characters.")
-    settings = validate({key: request[key] for key in ("hostname", "timezone", "locale", "keyboard", "autoLogin")})
+    settings = validate({key: request[key] for key in ("hostname", "timezone", "locale", "keyboard", "autoLogin")}
+                        | {"decky": request.get("decky", False)})
     graphics = request["graphics"]
     if graphics == "auto":
         graphics = detect_graphics()
@@ -141,7 +142,9 @@ def write_system(target, root, username, hashed, settings, graphics):
         (root / "boot").mkdir()
         run("mount", "-t", "vfat", esp, str(root / "boot"))
         config = root / "etc/nixos"
-        shutil.copytree(SOURCE, config, symlinks=True, ignore=shutil.ignore_patterns(".git", ".github", "result*"))
+        shutil.copytree(SOURCE, config, symlinks=True, ignore=shutil.ignore_patterns(
+            ".git", ".github", "result*", "candidate-settings.json",
+        ))
         for directory, subdirs, files in os.walk(config):
             os.chmod(directory, 0o755)
             for name in files:
@@ -150,6 +153,10 @@ def write_system(target, root, username, hashed, settings, graphics):
                     os.chmod(path, 0o644)
         installation = dict(settings)
         installation.pop("schemaVersion")
+        if installation.pop("decky", False):
+            (config / "candidate-settings.json").write_text(
+                json.dumps(validate({"decky": True})) + "\n"
+            )
         installation.update(
             username=username, graphics=graphics,
             root="/dev/disk/by-uuid/" + output("blkid", "-o", "value", "-s", "UUID", system).strip(),

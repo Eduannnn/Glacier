@@ -52,6 +52,8 @@ class Installer(QWidget):
         self.detected = QLabel()
         self.autologin = QCheckBox("Start Steam automatically without a Linux login")
         self.autologin.setChecked(True)
+        self.decky = QCheckBox("Install Decky Loader for Steam plugins")
+        self.decky.setToolTip("Requires internet access. Only install plugins you trust.")
         self.confirm = QLineEdit()
         self.wipe = QLabel()
         self.wipe.setWordWrap(True)
@@ -62,7 +64,7 @@ class Installer(QWidget):
             ("Linux password", self.password), ("Repeat password", self.password_again),
             ("Hostname", self.host), ("Time zone", self.timezone), ("Keyboard layout", self.keyboard),
             ("Language", self.locale), ("Graphics profile", self.graphics), ("Detected", self.detected),
-            ("Startup", self.autologin), ("", self.wipe), ("Confirm disk erase", self.confirm),
+            ("Startup", self.autologin), ("Optional software", self.decky), ("", self.wipe), ("Confirm disk erase", self.confirm),
         ]:
             form.addRow(label, field)
         self.start = QPushButton("Erase selected disk and install")
@@ -142,7 +144,7 @@ class Installer(QWidget):
             values = validate({
                 "hostname": self.host.text(), "timezone": self.timezone.currentText(),
                 "keyboard": self.keyboard.currentText(), "locale": self.locale.currentText(),
-                "autoLogin": self.autologin.isChecked(),
+                "autoLogin": self.autologin.isChecked(), "decky": self.decky.isChecked(),
             })
         except ValueError as exc:
             QMessageBox.warning(self, "Check preferences", str(exc))

@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(SOURCE / "apps"), str(SOURCE / "schema"), str(SOURCE / "installer")]
 from backend import Request
+from gclr import main as gclr_main, parse_changes
 from install import partitions, write_system
 from preferences import decode, validate
 from release_source import decode_source
@@ -91,6 +92,14 @@ class FakeSystem(Store):
 
 
 class PreferencesTests(unittest.TestCase):
+    def test_cli_batches_validated_preferences(self):
+        with patch("gclr.mutate") as mutate:
+            self.assertEqual(gclr_main(["set", "decky=on", "adaptive-sync=off", "vlc=true"]), 0)
+        mutate.assert_called_once_with("patch", {"decky": True, "adaptiveSync": False, "vlc": True})
+        for args in (["ssh=maybe"], ["decky=on", "decky=off"], ["schemaVersion=1"]):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                parse_changes(args)
+
     def test_validation_and_migration(self):
         self.assertEqual(validate({"hostName": "bedroom"}), {"schemaVersion": 1, "hostname": "bedroom"})
         self.assertEqual(validate({"locale": "en_GB.UTF-8", "timezone": "Europe/London"})["schemaVersion"], 1)
@@ -182,6 +191,18 @@ class TransactionTests(unittest.TestCase):
             self.store.apply("apply", {"hostname": "a/value"})
         self.assertEqual(self.store.selected_number(), 1)
         self.assertFalse(self.store.pending.exists())
+
+    def test_batched_optional_features_keep_existing_preferences(self):
+        self.store.apply("apply", {"hostname": "lounge"})
+        self.store.reboot()
+        with patch.object(self.store, "build", wraps=self.store.build) as build:
+            self.store.apply("patch", {"decky": True, "vlc": True, "ssh": False})
+        build.assert_called_once()
+        self.assertFalse(self.store.view()["settings"]["decky"])
+        self.assertTrue(self.store.view()["pendingSettings"]["decky"])
+        self.assertEqual(self.store.view()["pendingSettings"]["hostname"], "lounge")
+        self.store.reboot()
+        self.assertTrue(self.store.view()["settings"]["decky"])
 
     def test_stage_commit_rollback_and_preserve_files(self):
         sentinels = []

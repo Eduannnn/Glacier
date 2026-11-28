@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 {
   services.desktopManager.plasma6 = {
     enable = true;
@@ -12,10 +12,11 @@
     khelpcenter
     plasma-workspace-wallpapers
   ];
-  environment.systemPackages = with pkgs; [
+  environment.systemPackages = (with pkgs; [
     firefox
     kdePackages.dolphin
     kdePackages.konsole
     kdePackages.systemsettings
-  ];
+  ]) ++ lib.optional config.systemPreferences.resolved.lutris pkgs.lutris
+     ++ lib.optional config.systemPreferences.resolved.vlc pkgs.vlc;
 }

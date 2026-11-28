@@ -167,6 +167,7 @@ class Store:
         defaults = {
             "hostname": "nixos", "timezone": "Etc/UTC", "locale": "en_US.UTF-8", "keyboard": "us",
             "bluetooth": True, "sunshine": False, "automaticUpdates": False, "autoLogin": True,
+            "decky": False, "ssh": False, "lutris": False, "vlc": False,
             "defaultSession": "gaming", "graphicsDriver": "auto", "adaptiveSync": False,
         }
         installed = self.core / "installation.json"
@@ -299,17 +300,24 @@ class Store:
         except (OSError, ValueError):
             update = "invalid"
         journal = read_json(self.journal) if self.journal.exists() else None
+        pending = bool(journal and journal["phase"] == "scheduled")
+        pending_effective = checked_system(Path(journal["target"])) / "effective-preferences.json" if pending else None
+        effective = active / "effective-preferences.json"
         return {
-            "settings": dict(self.defaults(), **self.snapshot(active)),
+            "settings": dict(self.defaults(), **self.snapshot(active))
+                | (read_json(effective) if effective.is_file() else {}),
             "preferences": self.snapshot(active),
+            "defaults": self.defaults(),
             "current": current,
             "generations": [
                 {"number": number, "name": system.name.split("-nixos-system-", 1)[-1],
                  "hasSettings": (self.history / f"{number}.json").is_file()}
                 for number, system in sorted(entries.items(), reverse=True)
             ],
-            "pending": journal["phase"] == "scheduled" if journal else False,
-            "pendingSettings": read_json(self.pending) if journal and journal["phase"] == "scheduled" else None,
+            "pending": pending,
+            "pendingSettings": read_json(self.pending) if pending else None,
+            "pendingEffectiveSettings": read_json(pending_effective)
+                if pending_effective and pending_effective.is_file() else {},
             "status": status,
             "release": revision,
             "update": update,
@@ -480,6 +488,10 @@ class Store:
             source_changed = False
             if operation == "apply":
                 settings = validate(payload)
+            elif operation == "patch":
+                if not isinstance(payload, dict) or not payload or "schemaVersion" in payload:
+                    raise ValueError("Expected preference changes.")
+                settings = validate(current | payload)
             elif operation == "reset":
                 settings = {"schemaVersion": 1}
             elif operation in {"update", "automatic-update"}:

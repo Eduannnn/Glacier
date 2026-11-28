@@ -26,6 +26,8 @@ If a restart change is still pending while the working system is running, use `s
 
 ## Reset system preferences
 
+Run `gclr --choose` to browse actions in GCLR (Glacier Config & Linux Recovery), or `gclr --help` for commands. `glacier` is an alias for `gclr`. For example, `gclr set decky=on sunshine=on` prepares both changes in one generation. Use `gclr status` or `gclr pending` to see what is running and what will change after restart. `gclr power performance` uses the machine's native power profile where supported. CLI system changes use the active local administrator's Polkit authentication.
+
 Use **Restore default preferences** in System Preferences, or run `sudo nixos-user-settings reset` from the console. The system builds a default configuration with the original install selections and schedules it for your next restart. Rollback and reset preserve home directories, Steam libraries and credentials, saves and caches, Sunshine pairing, Bluetooth pairings, and NetworkManager profiles.
 
 If an update loses power before the new generation runs, choose the running or previous working system at startup. The settings service uses the booted store path and the transaction journal to reconcile the system profile. A kernel or disk fault that prevents the selected system from reaching the settings service requires the boot menu or the installer USB.

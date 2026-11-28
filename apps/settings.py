@@ -48,6 +48,8 @@ class Preferences(QWidget):
         labels = {
             "hostname": "Hostname", "timezone": "Time zone", "locale": "Language",
             "keyboard": "Keyboard layout", "bluetooth": "Bluetooth service",
+            "decky": "Decky Loader", "ssh": "SSH server",
+            "lutris": "Lutris", "vlc": "VLC media player",
             "sunshine": "Sunshine streaming", "automaticUpdates": "Prepare staged releases automatically",
             "autoLogin": "Sign in to Linux automatically", "defaultSession": "Default graphical session",
             "graphicsDriver": "Graphics driver", "adaptiveSync": "Gamescope adaptive sync",
@@ -80,6 +82,12 @@ class Preferences(QWidget):
         self.generation.currentIndexChanged.connect(self.controls)
         actions.addWidget(self.release)
         actions.addWidget(self.update_label)
+        self.channels = QComboBox()
+        self.channels.addItem("Glacier Stable", "stable")
+        self.channels.addItem("Glacier Beta", "beta")
+        actions.addWidget(self.channels)
+        self.channel_button = button("Set update channel",
+                                     lambda: self.change("select-release-channel", self.channels.currentData()), actions)
         self.check_button = button("Check for updates", lambda: self.change("check-update"), actions)
         self.update_button = button("Prepare update", lambda: self.change("update"), actions)
         actions.addWidget(QLabel("Choose a generation to start on the next restart."))
@@ -142,6 +150,8 @@ class Preferences(QWidget):
             self.state.setText("The settings service is unavailable. " + str(result))
             self.controls()
             return
+        if self.current is None or self.current.get("osUpdateChannel") != result.get("osUpdateChannel"):
+            self.channels.setCurrentIndex(self.channels.findData(result.get("osUpdateChannel")))
         self.current = result
         generation = result["current"]
         if self.loaded != generation:
@@ -195,6 +205,9 @@ class Preferences(QWidget):
         for widget in (self.apply_button, self.undo, self.reset, self.generation):
             widget.setEnabled(enabled)
         self.rollback.setEnabled(bool(enabled and self.generation.currentData() not in (None, self.current["current"])))
+        selectable = bool(enabled and self.current.get("osUpdateChannel") in ("stable", "beta"))
+        self.channels.setEnabled(selectable)
+        self.channel_button.setEnabled(selectable)
         self.check_button.setEnabled(bool(enabled and self.current.get("updateChannel")))
         self.update_button.setEnabled(bool(enabled and self.current.get("update") not in (None, "invalid")))
         self.cancel.setEnabled(available and pending and not busy)
