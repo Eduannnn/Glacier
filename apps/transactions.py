@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -18,6 +19,7 @@ from release_source import SOURCE_LIMIT, decode_source, write_source
 ROOT = Path("/var/lib/user-settings")
 CORE = Path("/etc/nixos")
 PROFILE = Path("/nix/var/nix/profiles/system")
+RECOVERY_MARKER = Path("/run/glacier-boot-recovery")
 BOOTED = Path("/run/booted-system")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 SYSTEM_PATH = re.compile(r"/nix/store/[0-9a-z]{32}-nixos-system-[^/\n]+")
@@ -98,6 +100,8 @@ class Store:
         self.history = root / "history"
         self.history.mkdir(mode=0o700, exist_ok=True)
         self.prune_pending = root / "generation-cleanup.json"
+        self.verified = root / "latest-verified-generation.json"
+        self.recovery_marker = RECOVERY_MARKER
         self.journal = root / "transaction.json"
         self.pending = root / "pending-settings.json"
         self.settings = root / "settings.json"
@@ -303,7 +307,11 @@ class Store:
         pending = bool(journal and journal["phase"] == "scheduled")
         pending_effective = checked_system(Path(journal["target"])) / "effective-preferences.json" if pending else None
         effective = active / "effective-preferences.json"
+        verified = read_json(self.verified) if self.verified.is_file() else {}
+        verified_number = verified.get("generation")
         return {
+            "latestVerifiedGeneration": verified_number
+                if str(entries.get(verified_number)) == verified.get("system") else None,
             "settings": dict(self.defaults(), **self.snapshot(active))
                 | (read_json(effective) if effective.is_file() else {}),
             "preferences": self.snapshot(active),
@@ -394,13 +402,15 @@ class Store:
         except (OSError, ValueError, subprocess.SubprocessError):
             logging.exception("Could not finish removing old system generations")
 
-    def prune_generations(self, active):
+    def prune_generations(self, active, remove=()):
         entries = self.generations()
         running = self.number_for(active, entries)
         if running != self.selected_number():
             return
-        older = sorted(entries.keys() - {running}, reverse=True)
-        expired = older[GENERATION_LIMIT - 1:]
+        expired = list(remove)
+        if not expired:
+            older = sorted(entries.keys() - {running}, reverse=True)
+            expired = older[GENERATION_LIMIT - 1:]
         previous = read_json(self.prune_pending) if self.prune_pending.exists() else []
         if not expired and not previous:
             return
@@ -435,6 +445,75 @@ class Store:
         if journal.get("trial"):
             self.clear_boot_trial()
 
+    def record_boot_recovery(self, journal, active):
+        # A report is only written after booted-system matches the restored base.
+        if active != Path(journal["base"]) or self.profile.resolve() != active:
+            return
+        report = {
+            "time": datetime.now(timezone.utc).isoformat(),
+            "bootId": self.boot_session(),
+            "stagedFromBootId": journal["bootId"],
+            "system": str(active),
+            "generation": journal["baseGeneration"],
+            "attemptedGeneration": journal.get("targetGeneration"),
+            "attemptedSystem": journal.get("target"),
+            "previousBootId": None,
+        }
+        try:
+            previous = self.run("journalctl", "-b", "-1", "-o", "json", "-n", "1",
+                                "--no-pager", capture=True)
+            if previous.strip():
+                boot_id = json.loads(previous)["_BOOT_ID"]
+                if re.fullmatch(r"[0-9a-f]{32}", boot_id):
+                    report["previousBootId"] = boot_id
+        except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+            logging.info("The previous boot journal is unavailable")
+        try:
+            atomic_json(self.recovery_marker, report, mode=0o644)
+        except OSError:
+            logging.exception("Could not create the boot recovery notification")
+        try:
+            with Path("/var/log/glacier/boot-recovery.log").open("a", encoding="utf-8") as stream:
+                os.fchmod(stream.fileno(), 0o644)
+                stream.write(json.dumps(report) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        except OSError:
+            logging.exception("Could not persist the boot recovery report")
+
+    def verify_recovery(self, boot_id):
+        with self.take_lock():
+            if not self.recovery_marker.is_file():
+                raise ValueError("Verification is only available during a Glacier Safe Mode boot.")
+            report = read_json(self.recovery_marker)
+            if not isinstance(report, dict) or report.get("bootId") != self.boot_session() or boot_id != report["bootId"]:
+                raise ValueError("The Safe Mode report is out of date.")
+            if self.journal.exists():
+                raise ValueError("Restart or cancel the pending generation first.")
+            active = self.active()
+            number = self.selected_number()
+            entries = self.generations()
+            if report.get("system") != str(active) or report.get("generation") != number or entries.get(number) != active:
+                raise ValueError("The Safe Mode generation is no longer the active boot entry.")
+            failed = report.get("attemptedGeneration")
+            target = report.get("attemptedSystem")
+            if type(failed) is not int or failed <= 0 or failed == number or not target or target == str(active):
+                raise ValueError("The failed boot entry could not be identified safely.")
+            if failed in entries and str(entries[failed]) != target:
+                raise ValueError("The failed generation number now points to a different system.")
+
+            # Keep the cleanup retryable if the boot menu cannot be written on the first attempt.
+            if failed in entries:
+                self.prune_generations(active, [failed])
+            else:
+                self.prune_generations(active)
+            atomic_json(self.verified, {"generation": number, "system": str(active)})
+            report["verified"] = True
+            atomic_json(self.recovery_marker, report, mode=0o644)
+            message = f"Generation {number} is the latest verified generation. Generation {failed} was removed."
+            self.status("idle", message)
+            return {"message": message}
+
     def recover(self):
         # Called once per service start and at boot, before accepting requests.
         with self.take_lock():
@@ -462,17 +541,7 @@ class Store:
             if journal["phase"] != "building" and active == Path(journal["base"]):
                 self.restore(journal)
                 if not same_boot and journal["phase"] == "scheduled" and self.profile == PROFILE:
-                    notice = Path("/run/glacier-boot-recovery")
-                    notice.write_text(str(journal["baseGeneration"]) + "\n")
-                    notice.chmod(0o644)
-                    report = Path("/var/log/glacier/boot-recovery.log")
-                    try:
-                        with report.open("a") as stream:
-                            stream.write(f'Boot {self.boot_session()}: restored Generation {journal["baseGeneration"]} '
-                                         f'after the scheduled Generation {journal["targetGeneration"]} did not complete.\n')
-                        report.chmod(0o644)
-                    except OSError:
-                        logging.exception("Could not save the boot recovery report")
+                    self.record_boot_recovery(journal, active)
             self.align(active)
             self.finish_recovery(active)
             self.status("error", "The scheduled generation was not started. The running generation was retained.")

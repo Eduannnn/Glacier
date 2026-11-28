@@ -18,3 +18,23 @@ def apply_appearance(app):
     for role in ("WindowText", "Text", "ButtonText"):
         palette.setColor(QPalette.ColorGroup.Disabled, getattr(QPalette.ColorRole, role), QColor("#8699a5"))
     app.setPalette(palette)
+
+    app.setStyleSheet("""
+        QGroupBox, QFrame[glacierCard="true"] {
+            background-color: #101c27;
+            border: 1px solid #294454;
+            border-radius: 8px;
+        }
+        QGroupBox { margin-top: 12px; padding: 12px 8px 6px; }
+        QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }
+        QPushButton { border: 1px solid #395366; border-radius: 6px; padding: 6px 12px; }
+        QPushButton:hover:enabled { background-color: #244257; }
+        QPushButton:focus, QTabBar::tab:focus { border: 1px solid #b9eff6; }
+        QPushButton[glacierPrimary="true"]:enabled {
+            background-color: #b9eff6; color: #142c3b; border-color: #b9eff6;
+        }
+        QPushButton[glacierPrimary="true"]:hover { background-color: #e1faff; }
+        QLabel[glacierHeading="true"] { font-size: 21px; font-weight: 600; }
+        QTabBar::tab { padding: 7px 13px; }
+        QTabBar::tab:selected { color: #b9eff6; border-bottom: 2px solid #b9eff6; }
+    """)

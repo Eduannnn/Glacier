@@ -1,6 +1,5 @@
 """Desktop settings client. All privileged work happens in the system service."""
 import sys
-from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import available_timezones
 
@@ -13,6 +12,7 @@ from PyQt6.QtWidgets import (
 from appearance import apply_appearance
 from client import request
 from preferences import FIELDS, validate
+from recovery_dialog import read_report, show_recovery
 
 BUSY = {"checking", "evaluating", "building", "preparing"}
 
@@ -81,6 +81,7 @@ class Preferences(QWidget):
         preferences_layout.addLayout(row)
         self.undo = button("Discard edits", self.fill, row)
         self.apply_button = button("Apply changes", self.apply, row)
+        self.apply_button.setProperty("glacierPrimary", True)
         self.tabs.addTab(page, "Preferences")
 
         self.build_maintenance()
@@ -93,7 +94,7 @@ class Preferences(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
         heading = QLabel("System Preferences")
-        heading.setStyleSheet("font-size: 22px; font-weight: 600;")
+        heading.setProperty("glacierHeading", True)
         layout.addWidget(heading)
         layout.addWidget(self.tabs)
         layout.addWidget(self.state)
@@ -203,7 +204,9 @@ class Preferences(QWidget):
             self.update_label.setText(f"Maintainer-staged update available ({update[:12]}).")
         else:
             self.update_label.setText("No newer tested release is staged.")
-        entries = [(f'{item["number"]} · {item["name"]}', item["number"])
+        verified = result.get("latestVerifiedGeneration")
+        entries = [(f'{item["number"]} · {item["name"]}'
+                    + (" · Latest verified" if item["number"] == verified else ""), item["number"])
                    for item in result["generations"] if item["hasSettings"]]
         current_entries = [(self.generation.itemText(i), self.generation.itemData(i))
                            for i in range(self.generation.count())]
@@ -288,18 +291,11 @@ class Preferences(QWidget):
 app = QApplication([sys.argv[0]])
 apply_appearance(app)
 if sys.argv[1:] == ["--boot-recovery"]:
-    generation = Path("/run/glacier-boot-recovery").read_text().strip()
-    dialog = QMessageBox()
-    dialog.setWindowTitle("Glacier boot recovery")
-    dialog.setIcon(QMessageBox.Icon.Warning)
-    dialog.setText(f"Glacier booted into the last safe generation (Generation {generation}).")
-    dialog.setInformativeText("The scheduled update did not complete. You can review it in System Preferences.\n\n"
-                              "Recovery report: /var/log/glacier/boot-recovery.log\n"
-                              "System journal: /var/log/journal/")
-    dialog.setDetailedText("Previous boot: journalctl -b -1\n"
-                           "Glacier update service: journalctl -u nixos-user-settings.service\n"
-                           "Current recovery service: journalctl -b -u glacier-boot-recovery.service")
-    sys.exit(dialog.exec())
+    try:
+        report = read_report()
+    except (OSError, ValueError):
+        sys.exit(0)
+    sys.exit(show_recovery(app, report))
 window = Preferences()
 window.show()
 sys.exit(app.exec())

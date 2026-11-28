@@ -15,7 +15,7 @@ from preferences import decode
 from transactions import Store
 
 ADDRESS = "/run/nixos-user-settings/backend.sock"
-MUTATIONS = {"apply", "patch", "reset", "update", "check-update", "rollback", "cancel", "select-release-channel"}
+MUTATIONS = {"apply", "patch", "reset", "update", "check-update", "rollback", "cancel", "select-release-channel", "verify-recovery"}
 STEAM_ACTIONS = {
     "steam-check-update": "check-update",
     "steam-update": "update",
@@ -37,8 +37,10 @@ def authorised(pid, uid, action="org.nixos.user-settings.manage"):
 
 
 def job(store, operation, payload):
+    logging.info("GLSS transaction started: %s", operation)
     try:
         store.apply(operation, payload)
+        logging.info("GLSS transaction finished: %s", operation)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         logging.exception("System operation %s failed", operation)
         if isinstance(exc, ValueError):
@@ -80,6 +82,11 @@ class Request(socketserver.StreamRequestHandler):
             raise ValueError("Linux administrator authorisation is required.")
         if not self.server.operation_lock.acquire(blocking=False):
             raise ValueError("Another system operation is in progress.")
+        if operation == "verify-recovery":
+            try:
+                return self.server.store.verify_recovery(request.get("payload"))
+            finally:
+                self.server.operation_lock.release()
         try:
             self.server.store.status("preparing", "Checking the requested operation…")
             threading.Thread(

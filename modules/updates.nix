@@ -48,7 +48,8 @@ let
     inherit pkgs;
     name = "system-preferences";
     entry = ../apps/settings.py;
-    files = [ ../apps/client.py ];
+    files = [ ../apps/client.py ../apps/recovery_dialog.py ];
+    tools = [ pkgs.systemd ];
     gui = true;
   };
   shortcut = pkgs.makeDesktopItem {
@@ -119,6 +120,7 @@ in {
       RemoveOnStop = true;
     };
   };
+  services.journald.storage = "persistent";
   systemd.services.glacier-boot-recovery = {
     description = "Reconcile Glacier boot generations before login";
     wantedBy = [ "graphical.target" ];
