@@ -1,6 +1,7 @@
 """Schedule validated NixOS generations and commit preferences after boot."""
 import fcntl
 import json
+import logging
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ PROFILE = Path("/nix/var/nix/profiles/system")
 BOOTED = Path("/run/booted-system")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 SYSTEM_PATH = re.compile(r"/nix/store/[0-9a-z]{32}-nixos-system-[^/\n]+")
+GENERATION_LIMIT = 10
 
 
 def sync_parent(path):
@@ -91,6 +93,7 @@ class Store:
         self.root.mkdir(mode=0o700, exist_ok=True)
         self.history = root / "history"
         self.history.mkdir(mode=0o700, exist_ok=True)
+        self.prune_pending = root / "generation-cleanup.json"
         self.journal = root / "transaction.json"
         self.pending = root / "pending-settings.json"
         self.settings = root / "settings.json"
@@ -288,6 +291,38 @@ class Store:
         self.candidate_root.unlink(missing_ok=True)
         sync_parent(self.pending)
 
+    def finish_recovery(self, active):
+        self.cleanup()
+        try:
+            self.prune_generations(active)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            logging.exception("Could not finish removing old system generations")
+
+    def prune_generations(self, active):
+        entries = self.generations()
+        running = self.number_for(active, entries)
+        if running != self.selected_number():
+            return
+        older = sorted(entries.keys() - {running}, reverse=True)
+        expired = older[GENERATION_LIMIT - 1:]
+        previous = read_json(self.prune_pending) if self.prune_pending.exists() else []
+        if not expired and not previous:
+            return
+        if expired:
+            previous = sorted(set(previous).union(expired))
+            atomic_json(self.prune_pending, previous)
+            self.run("nix-env", "--profile", str(self.profile), "--delete-generations",
+                     *map(str, expired))
+        remaining = self.generations()
+        for number in previous:
+            if number not in remaining:
+                snapshot = self.history / f"{number}.json"
+                snapshot.unlink(missing_ok=True)
+                sync_parent(snapshot)
+        self.boot(active)
+        self.prune_pending.unlink()
+        sync_parent(self.prune_pending)
+
     def restore(self, journal):
         base = checked_system(Path(journal["base"]))
         self.set_profile(journal["baseGeneration"])
@@ -301,7 +336,7 @@ class Store:
             active = self.active()
             if not self.journal.exists():
                 self.align(active)
-                self.cleanup()
+                self.finish_recovery(active)
                 if not self.status_file.exists() or read_json(self.status_file)["stage"] in {
                     "evaluating", "building", "preparing", "checking",
                 }:
@@ -314,13 +349,13 @@ class Store:
             if journal.get("target") == str(active) and not same_boot:
                 number = self.number_for(active)
                 self.commit(active, number)
-                self.cleanup()
+                self.finish_recovery(active)
                 self.status("idle", f"Generation {number} is running.")
                 return
             if journal["phase"] != "building" and active == Path(journal["base"]):
                 self.restore(journal)
             self.align(active)
-            self.cleanup()
+            self.finish_recovery(active)
             self.status("error", "The scheduled generation was not started. The running generation was retained.")
 
     def align(self, active):

@@ -4,6 +4,8 @@
 
 Restart and choose a known-good NixOS generation in the systemd-boot menu. The menu appears for five seconds. Hold Space during firmware startup to display it if needed. Starting a known generation restores the embedded preferences snapshot and makes that generation the default again. You can also choose a previously booted generation in **System Preferences → Updates and Recovery**.
 
+After the system records a boot, it retains up to ten system generations, including the running one. It removes older generations and their settings snapshots. A pending update can temporarily add an eleventh entry so the previous system is still available if the update fails. Deleting old generations makes their unused packages eligible for Nix garbage collection.
+
 If only the graphical session failed, press **Ctrl+Alt+F2** and sign in with the Linux user and password. These commands show generations and service logs.
 
 ```sh

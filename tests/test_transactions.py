@@ -65,6 +65,11 @@ class FakeSystem(Store):
             number = max(self.generations()) + 1
             self.link_generation(number, Path(args[4]))
             self.select(number)
+        elif args[3] == "--delete-generations":
+            for value in args[4:]:
+                if int(value) == self.selected_number():
+                    raise AssertionError("Deleting the selected generation")
+                self.profile.with_name(f"system-{value}-link").unlink()
         else:
             self.select(int(args[4]))
 
@@ -247,6 +252,30 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(self.store.view()["current"], 1)
         self.assertEqual(self.store.view()["settings"]["hostname"], "nixos")
         self.assertEqual(self.store.selected_number(), 1)
+
+    def test_prunes_overflow_after_boot_and_retains_rollback_while_pending(self):
+        for number in range(2, 11):
+            self.store.link_generation(number, self.store.system(str(number), {}, self.store.fake_lock))
+        self.store.apply("apply", {"hostname": "lounge"})
+        self.store.recover()
+        self.assertEqual(set(self.store.generations()), set(range(1, 12)))
+        self.store.reboot()
+        self.assertEqual(set(self.store.generations()), set(range(2, 12)))
+        self.assertEqual(self.store.selected_number(), 11)
+        self.assertFalse((self.store.history / "1.json").exists())
+
+    def test_prune_keeps_an_older_running_generation_and_retries_boot_refresh(self):
+        for number in range(2, 12):
+            self.store.link_generation(number, self.store.system(str(number), {}, self.store.fake_lock))
+        self.store.fail_boot = True
+        with self.assertLogs(level="ERROR"):
+            self.store.recover()
+        self.assertEqual(set(self.store.generations()), {1, *range(3, 12)})
+        self.assertTrue(self.store.prune_pending.exists())
+        self.assertTrue((self.store.history / "1.json").is_file())
+        self.store.recover()
+        self.assertFalse(self.store.prune_pending.exists())
+        self.assertEqual(self.store.next_boot, self.store.first)
 
     def test_concurrent_and_pending_operations(self):
         with self.store.take_lock(), self.assertRaisesRegex(ValueError, "in progress"):

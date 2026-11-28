@@ -20,7 +20,8 @@
     ];
   boot.loader.systemd-boot = {
     enable = true;
-    configurationLimit = 12;
+    # Leave room for a pending boot before the settings service prunes to ten.
+    configurationLimit = 11;
   };
   boot.loader.timeout = 5;
   boot.loader.efi.canTouchEfiVariables = true;
