@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
 )
 
 from appearance import apply_appearance, window_layout
-from client import request
+from client import available_update, request
 from preferences import FIELDS, validate
 from recovery_dialog import read_report, show_recovery
 
@@ -66,6 +66,9 @@ class Preferences(QWidget):
         self.sections.setAccessibleName("Settings sections")
         self.sections.setSpacing(3)
         navigation.addWidget(self.sections, 1)
+        self.update_notice = button("Update available", self.open_updates, navigation)
+        self.update_notice.setProperty("glacierPrimary", True)
+        self.update_notice.hide()
 
         main = QVBoxLayout()
         main.setContentsMargins(24, 19, 24, 12)
@@ -100,6 +103,7 @@ class Preferences(QWidget):
             for key in keys:
                 self.add_preference(form, key, labels[key])
 
+        self.update_section = self.sections.count()
         self.build_maintenance()
         self.no_matches = QLabel("No settings match your search.")
         self.no_matches.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -163,6 +167,10 @@ class Preferences(QWidget):
                 visible.append(row)
         if self.sections.currentRow() not in visible:
             self.sections.setCurrentRow(visible[0] if visible else -1)
+
+    def open_updates(self):
+        self.search.clear()
+        self.sections.setCurrentRow(self.update_section)
 
     def add_preference(self, form, key, label):
         field = FIELDS[key]
@@ -242,6 +250,7 @@ class Preferences(QWidget):
         self.reading = False
         if isinstance(result, Exception):
             self.current = None
+            self.update_notice.hide()
             self.state.setText("The settings service is unavailable. " + str(result))
             self.controls()
             return
@@ -254,10 +263,13 @@ class Preferences(QWidget):
             self.loaded = generation
         self.release.setText(f'NixOS revision {result["release"][:12]} · running generation {generation}')
         update = result["update"]
-        if update == "invalid":
+        self.update_notice.setVisible(bool(available_update(result)))
+        if result["pending"]:
+            self.update_label.setText("A system change is waiting for a restart.")
+        elif update == "invalid":
             self.update_label.setText("The staged release has an invalid lock file.")
         elif update:
-            self.update_label.setText(f"Maintainer-staged update available ({update[:12]}).")
+            self.update_label.setText(f"Glacier update available ({update[:12]}).")
         else:
             self.update_label.setText("No newer tested release is staged.")
         verified = result.get("latestVerifiedGeneration")

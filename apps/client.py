@@ -15,3 +15,10 @@ def request(operation, payload=None, timeout=3):
     if "error" in response:
         raise ValueError(response["error"])
     return response
+
+
+def available_update(status):
+    update = status.get("update")
+    if not status.get("pending") and update and update != "invalid":
+        return update
+    return None

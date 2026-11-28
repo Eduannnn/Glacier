@@ -52,6 +52,13 @@ let
     tools = [ pkgs.systemd ];
     gui = true;
   };
+  updateNotification = import ../apps/package.nix {
+    inherit pkgs;
+    name = "glacier-update-notification";
+    entry = ../apps/update-notification.py;
+    files = [ ../apps/client.py ];
+    tools = [ pkgs.libnotify ];
+  };
   shortcut = pkgs.makeDesktopItem {
     name = "system-preferences";
     desktopName = "System Preferences";
@@ -149,6 +156,42 @@ in {
       RestartSec = "5s";
     };
   };
+  systemd.services.glacier-refresh-release = {
+    description = "Check Glacier's configured release channel for a signed update";
+    unitConfig.ConditionPathExists = "/etc/nixos/releases/channel.json";
+    after = [ "network-online.target" "glacier-boot-recovery.service" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${lib.getExe backend} refresh-release";
+    };
+  };
+  systemd.timers.glacier-refresh-release = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitInactiveSec = "1h";
+    };
+  };
+  systemd.user.services.glacier-update-notification = {
+    description = "Notify Plasma of an available Glacier update";
+    partOf = [ "plasma-workspace.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = lib.getExe updateNotification;
+      StateDirectory = "glacier-update-notification";
+      StateDirectoryMode = "0700";
+    };
+  };
+  systemd.user.timers.glacier-update-notification = {
+    wantedBy = [ "plasma-workspace.target" ];
+    partOf = [ "plasma-workspace.target" ];
+    timerConfig = {
+      OnActiveSec = "1min";
+      OnUnitInactiveSec = "3min";
+    };
+  };
+
   systemd.services.nixos-user-settings-auto = lib.mkIf prefs.automaticUpdates {
     description = "Build and schedule a maintainer-tested NixOS release";
     after = [ "network-online.target" "nixos-user-settings.service" ];

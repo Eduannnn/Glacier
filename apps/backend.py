@@ -135,7 +135,7 @@ class Server(socketserver.ThreadingUnixStreamServer):
 def main():
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["serve", "reconcile", "automatic-update", "status",
+    parser.add_argument("operation", choices=["serve", "reconcile", "automatic-update", "refresh-release", "status",
                                              "apply", "reset", "update", "check-update", "rollback", "cancel"])
     parser.add_argument("payload", nargs="?")
     commands = parser.parse_args()
@@ -153,7 +153,10 @@ def main():
     else:
         payload = decode(commands.payload) if commands.payload is not None else None
         try:
-            store.apply(commands.operation, payload)
+            if commands.operation == "refresh-release":
+                store.refresh_release()
+            else:
+                store.apply(commands.operation, payload)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             logging.error("%s", exc)
             return 1

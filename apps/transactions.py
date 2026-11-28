@@ -232,11 +232,17 @@ class Store:
             new_url = base._replace(path=f"{parent}/{channel}/").geturl()
             atomic_json(self.channel_config, {"baseUrl": new_url}, mode=0o644)
 
-    def check_release(self):
+    def refresh_release(self):
+        with self.take_lock():
+            if not self.journal.exists():
+                self.check_release(quiet=True)
+
+    def check_release(self, *, quiet=False):
         base = self.release_channel_url()
         if base is None:
             return
-        self.status("checking", "Checking for a signed system release…")
+        if not quiet:
+            self.status("checking", "Checking for a signed system release…")
         with tempfile.TemporaryDirectory(prefix="release-", dir=self.root) as directory:
             path = Path(directory)
             url = base.geturl().rstrip("/")
