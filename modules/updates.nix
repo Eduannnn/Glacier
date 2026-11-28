@@ -32,13 +32,14 @@ let
   '';
   cli = (import ../apps/package.nix {
     inherit pkgs;
-    name = "gclr";
-    entry = ../apps/gclr.py;
+    name = "gslr";
+    entry = ../apps/gslr.py;
     files = [ ../apps/client.py ];
     tools = with pkgs; [ fzf polkit power-profiles-daemon xdg-utils ];
   }).overrideAttrs {
     postInstall = ''
-      ln -s gclr "$out/bin/glacier"
+      ln -s gslr "$out/bin/glacier"
+      ln -s gslr "$out/bin/gclr"
     '';
   };
   gui = import ../apps/package.nix {

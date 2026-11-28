@@ -1,4 +1,4 @@
-"""GCLR (Glacier Config & Linux Recovery)"""
+"""GSLR (Glacier System & Linux Recovery)"""
 import argparse
 import os
 import select
@@ -58,7 +58,7 @@ def mutate(operation, payload=None):
     with terminal_auth():
         request(operation, payload, timeout=125)
     print("Request accepted. The settings service will finish it in the background.")
-    print("Run gclr status to check progress.")
+    print("Run gslr status to check progress.")
 
 
 def pick(choices, prompt):
@@ -164,7 +164,7 @@ def choose():
         action = "disable" if enabled else "enable"
         commands[name] = (action, name)
         choices.append((name, f"{action.title()} {title} · {description}"))
-    selection = pick(choices, "GCLR (Glacier Config & Linux Recovery)")
+    selection = pick(choices, "GSLR (Glacier System & Linux Recovery)")
     if selection is None:
         return
     if selection == "rollback":
@@ -180,7 +180,7 @@ def choose():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="gclr", description=__doc__)
+    parser = argparse.ArgumentParser(prog="gslr", description=__doc__)
     parser.add_argument("--choose", action="store_true", help="open a searchable action menu")
     commands = parser.add_subparsers(dest="action")
     for verb in ("enable", "disable"):
@@ -206,7 +206,7 @@ def main(argv=None):
         else:
             parser.print_help()
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"gclr: {error}", file=sys.stderr)
+        print(f"gslr: {error}", file=sys.stderr)
         return 1
     return 0
 
