@@ -39,4 +39,8 @@ openssl pkeyutl -sign -rawin -inkey /secure/release-private.pem \
   -in flake.lock -out flake.lock.sig
 ```
 
-The backend verifies the signature before saving the lock and offers only revisions with a newer pin timestamp. This channel updates the nixpkgs pin for the deployed NixOS 26.05 release. A new release of this project's own application, module code or a new NixOS series requires a maintainer to deploy matching core files and test migration, including older generations. There is no published channel or bundled trust key for this project.
+The backend verifies the signatures before saving a release. A signed manifest can also specify the SHA-256 and sequence of a `source.json` bundle containing Glacier's configuration, modules and apps. A newer source sequence can be installed with the same nixpkgs pin. Site-specific modules belong in `/etc/nixos/site/default.nix` and can import additional files in that directory. The updater carries the site directory and installation choices into each generation. The generation records its own Glacier source for future builds and rollback. Changing the NixOS series and distributing an ISO remain separate release work.
+
+In Steam Gaming Mode, **Settings → System → Check for Updates** uses the same signed channel as System Preferences. **Apply** prepares a system generation for the next restart. These Steam actions are available to an active local administrator account. For a private HTTPS server, configure its CA certificate through `security.pki.certificateFiles` on each client.
+
+To track the newest stable kernel offered by the pinned nixpkgs revision, set `boot.kernelPackages = pkgs.linuxPackages_latest;` in the machine's NixOS configuration. When an approved OTA release advances the pin, the candidate generation uses the kernel and matching driver packages from the new pin. Test graphics and suspend before promoting a release for this configuration.

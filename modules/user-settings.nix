@@ -51,6 +51,8 @@ in {
     system.systemBuilderCommands = ''
       ln -s ${snapshot} "$out/user-settings.json"
       ln -s ${../flake.lock} "$out/release-lock.json"
+    '' + lib.optionalString (builtins.pathExists ../glacier-source.json) ''
+      ln -s ${../glacier-source.json} "$out/glacier-source.json"
     '';
 
     networking.hostName = lib.mkDefault (val "hostname");

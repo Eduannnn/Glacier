@@ -5,9 +5,31 @@ let
     inherit pkgs;
     name = "nixos-user-settings";
     entry = ../apps/backend.py;
-    files = [ ../apps/transactions.py ];
+    files = [ ../apps/transactions.py ../apps/release_source.py ];
     tools = with pkgs; [ coreutils curl nix openssl polkit procps systemd ];
   };
+  steamUpdater = import ../apps/package.nix {
+    inherit pkgs;
+    name = "steamos-update";
+    entry = ../apps/steam-update.py;
+    files = [ ../apps/client.py ];
+  };
+  firmwareCheck = pkgs.writeShellScript "steam-firmware-check" ''
+    # Steam checks for Steam Deck firmware alongside the OS. This PC has no Deck firmware provider.
+    [ "$#" -eq 1 ] && [ "$1" = check ]
+  '';
+  steamChannel = pkgs.writeShellScript "steam-update-channel" ''
+    [ "$#" -eq 1 ] || exit 1
+    exec ${lib.getExe steamUpdater} --channel "$1"
+  '';
+  steamUpdateHelpers = pkgs.runCommand "steam-update-helpers" { } ''
+    mkdir -p "$out/bin/steamos-polkit-helpers"
+    ln -s ${lib.getExe steamUpdater} "$out/bin/steamos-update"
+    ln -s ${lib.getExe steamUpdater} "$out/bin/steamos-polkit-helpers/steamos-update"
+    ln -s ${firmwareCheck} "$out/bin/steamos-polkit-helpers/jupiter-biosupdate"
+    ln -s ${steamChannel} "$out/bin/steamos-select-branch"
+    ln -s ${steamChannel} "$out/bin/steamos-polkit-helpers/steamos-select-branch"
+  '';
   gui = import ../apps/package.nix {
     inherit pkgs;
     name = "system-preferences";
@@ -37,6 +59,14 @@ let
           <allow_active>auth_admin</allow_active>
         </defaults>
       </action>
+      <action id="org.nixos.user-settings.steam-update">
+        <description>Check or apply a signed system update from Steam</description>
+        <defaults>
+          <allow_any>no</allow_any>
+          <allow_inactive>no</allow_inactive>
+          <allow_active>no</allow_active>
+        </defaults>
+      </action>
     </policyconfig>
   '';
   sunshineShortcut = pkgs.makeDesktopItem {
@@ -47,10 +77,21 @@ let
     categories = [ "Network" ];
   };
 in {
+  programs.steam.package = pkgs.steam.override {
+    extraPkgs = _: [ steamUpdateHelpers ];
+  };
   environment.systemPackages = [ backend gui shortcut policy ]
     ++ lib.optional prefs.sunshine sunshineShortcut;
   security.polkit.package = pkgs.polkit;
   security.polkit.adminIdentities = [ "unix-group:wheel" ];
+  security.polkit.extraConfig = ''
+    polkit.addRule(function(action, subject) {
+      if (action.id === "org.nixos.user-settings.steam-update" &&
+          subject.local && subject.active && subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+      }
+    });
+  '';
 
   systemd.sockets.nixos-user-settings = {
     description = "Restricted socket for NixOS System Preferences";

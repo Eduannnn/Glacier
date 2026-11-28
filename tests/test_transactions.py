@@ -14,6 +14,7 @@ sys.path[:0] = [str(SOURCE / "apps"), str(SOURCE / "schema"), str(SOURCE / "inst
 from backend import Request
 from install import partitions, write_system
 from preferences import decode, validate
+from release_source import decode_source
 from transactions import Store, atomic_json, lock_revision, read_json
 
 
@@ -153,6 +154,17 @@ class ProtocolTests(unittest.TestCase):
         polkit.assert_called_once_with(42, 1000)
         req.server.operation_lock.acquire.assert_not_called()
         req.server.store.status.assert_not_called()
+
+    def test_steam_update_request_cannot_carry_extra_arguments(self):
+        req = object.__new__(Request)
+        req.request = Mock()
+        req.request.getsockopt.return_value = struct.pack("3i", 42, 1000, 1000)
+        req.server = Mock()
+        with patch.object(socket, "SO_PEERCRED", 17, create=True), patch("backend.authorised") as polkit:
+            with self.assertRaisesRegex(ValueError, "authorisation"):
+                req.process({"operation": "steam-update", "payload": {"url": "https://other.example"}})
+        polkit.assert_not_called()
+        req.server.operation_lock.acquire.assert_not_called()
 
 
 class TransactionTests(unittest.TestCase):
@@ -298,6 +310,46 @@ class TransactionTests(unittest.TestCase):
         self.store.reboot()
         self.assertEqual(self.store.view()["release"], "a" * 40)
         self.assertEqual(self.store.view()["settings"]["hostname"], "lounge")
+
+    def test_empty_https_channel_reports_no_update(self):
+        self.store.channel_config.parent.mkdir()
+        atomic_json(self.store.channel_config, {"baseUrl": "https://ota.example/stable/"})
+        with patch.object(self.store, "run", return_value="404") as run:
+            self.store.apply("check-update", None)
+        run.assert_called_once()
+        self.assertFalse(self.store.downloaded_lock.exists())
+        self.assertIsNone(self.store.view()["update"])
+        self.assertEqual(self.store.view()["status"]["stage"], "idle")
+
+    def test_switching_from_beta_cannot_offer_its_cached_update_on_stable(self):
+        self.store.channel_config.parent.mkdir()
+        atomic_json(self.store.channel_config, {"baseUrl": "https://ota.example:8443/channels/stable/"})
+        self.store.apply("select-release-channel", "beta")
+        self.assertEqual(self.store.release_channel_url().geturl(), "https://ota.example:8443/channels/beta/")
+        atomic_json(self.store.downloaded_lock, self.store.fake_lock)
+        self.store.apply("select-release-channel", "stable")
+        self.assertFalse(self.store.downloaded_lock.exists())
+        self.assertEqual(self.store.release_channel_url().geturl(), "https://ota.example:8443/channels/stable/")
+        self.assertEqual(self.store.channel_config.stat().st_mode & 0o777, 0o644)
+        with self.assertRaises(ValueError):
+            self.store.apply("select-release-channel", "https://other.example/beta/")
+
+    def test_source_update_with_same_pin_and_digest_validation(self):
+        files = {name: "{}" for name in ("flake.nix", "configuration.nix", "hardware-configuration.nix")}
+        source = json.dumps(files)
+        manifest = {"sourceSequence": 1, "sourceSha256": hashlib.sha256(source.encode()).hexdigest()}
+        release = {"source": source, "manifest": manifest, "lock": self.store.fake_lock}
+        atomic_json(self.store.downloaded_source, release)
+        self.assertEqual(self.store.view()["update"], manifest["sourceSha256"])
+        atomic_json(self.store.first / "glacier-source.json", release)
+        self.assertIsNone(self.store.view()["update"])
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            decode_source((source + "\n").encode(), manifest)
+        files["modules/../escape.nix"] = "{}"
+        unsafe = json.dumps(files).encode()
+        manifest["sourceSha256"] = hashlib.sha256(unsafe).hexdigest()
+        with self.assertRaisesRegex(ValueError, "Invalid file"):
+            decode_source(unsafe, manifest)
 
 
 if __name__ == "__main__":

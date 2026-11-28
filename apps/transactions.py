@@ -1,5 +1,6 @@
 """Schedule validated NixOS generations and commit preferences after boot."""
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from preferences import decode, validate
+from release_source import SOURCE_LIMIT, decode_source, write_source
 
 ROOT = Path("/var/lib/user-settings")
 CORE = Path("/etc/nixos")
@@ -30,10 +32,12 @@ def sync_parent(path):
         os.close(fd)
 
 
-def atomic_json(path, data):
+def atomic_json(path, data, mode=None):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         temp = Path(stream.name)
         try:
+            if mode is not None:
+                os.fchmod(stream.fileno(), mode)
             json.dump(data, stream, sort_keys=True)
             stream.write("\n")
             stream.flush()
@@ -44,10 +48,10 @@ def atomic_json(path, data):
             temp.unlink(missing_ok=True)
 
 
-def read_json(path):
+def read_json(path, limit=65536):
     with path.open("rb") as stream:
-        data = stream.read(65537)
-    if len(data) > 65536:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
         raise ValueError(f"{path.name} is too large.")
     return decode(data)
 
@@ -103,6 +107,7 @@ class Store:
         self.channel_config = core / "releases/channel.json"
         self.channel_key = core / "releases/public.pem"
         self.downloaded_lock = root / "available-release.json"
+        self.downloaded_source = root / "available-source-release.json"
 
     @contextmanager
     def take_lock(self):
@@ -177,9 +182,28 @@ class Store:
             lock_revision(lock)
         return max(locks, key=release_epoch, default=None)
 
-    def check_release(self):
+    def source_release(self, path):
+        if not path.is_file():
+            return None
+        release = read_json(path, 4 * SOURCE_LIMIT)
+        lock_revision(release["lock"])
+        decode_source(release["source"].encode("utf-8"), release["manifest"])
+        return release
+
+    def offered_source(self, active):
+        candidate = self.source_release(self.downloaded_source)
+        installed = self.source_release(active / "glacier-source.json")
+        if candidate is None:
+            return None
+        if installed and candidate["manifest"]["sourceSequence"] <= installed["manifest"]["sourceSequence"]:
+            return None
+        if release_epoch(candidate["lock"]) < release_epoch(self.active_lock(active)):
+            return None
+        return candidate
+
+    def release_channel_url(self):
         if not self.channel_config.is_file():
-            return
+            return None
         configured = read_json(self.channel_config)
         if (not isinstance(configured, dict) or set(configured) != {"baseUrl"}
                 or not isinstance(configured["baseUrl"], str)):
@@ -187,21 +211,66 @@ class Store:
         base = urlsplit(configured["baseUrl"])
         if base.scheme != "https" or not base.hostname or base.username or base.query or base.fragment:
             raise ValueError("The release channel requires a plain HTTPS base address.")
+        return base
+
+    def select_release_channel(self, channel):
+        base = self.release_channel_url()
+        if base is None or channel not in ("stable", "beta"):
+            raise ValueError("No selectable release channel is configured.")
+        parent, current = base.path.rstrip("/").rsplit("/", 1)
+        if current not in ("stable", "beta"):
+            raise ValueError("The configured channel is pinned by the maintainer.")
+        if current != channel:
+            self.downloaded_lock.unlink(missing_ok=True)
+            self.downloaded_source.unlink(missing_ok=True)
+            sync_parent(self.downloaded_lock)
+            new_url = base._replace(path=f"{parent}/{channel}/").geturl()
+            atomic_json(self.channel_config, {"baseUrl": new_url}, mode=0o644)
+
+    def check_release(self):
+        base = self.release_channel_url()
+        if base is None:
+            return
         self.status("checking", "Checking for a signed system release…")
         with tempfile.TemporaryDirectory(prefix="release-", dir=self.root) as directory:
             path = Path(directory)
-            for name in ("flake.lock", "flake.lock.sig"):
-                self.run(
-                    "curl", "--proto", "=https", "--fail", "--silent", "--show-error", "--max-time", "30",
-                    "--max-filesize", "65536", "--output", str(path / name),
-                    f"{base.geturl().rstrip('/')}/{name}",
-                )
+            url = base.geturl().rstrip("/")
+            curl = ("curl", "--proto", "=https", "--silent", "--show-error",
+                    "--max-time", "30", "--max-filesize", "65536")
+            status = self.run(*curl, "--write-out", "%{http_code}", "--output",
+                              str(path / "flake.lock"), f"{url}/flake.lock", capture=True)
+            if status == "404":
+                return
+            if status != "200":
+                raise ValueError(f"The release server returned HTTP {status}.")
+            self.run(*curl, "--fail", "--output", str(path / "flake.lock.sig"),
+                     f"{url}/flake.lock.sig")
             self.run(
                 "openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(self.channel_key),
                 "-rawin", "-in", str(path / "flake.lock"), "-sigfile", str(path / "flake.lock.sig"),
             )
             new = read_json(path / "flake.lock")
             lock_revision(new)
+            manifest_status = self.run(*curl, "--write-out", "%{http_code}", "--output",
+                                       str(path / "release.json"), f"{url}/release.json", capture=True)
+            if manifest_status not in ("200", "404"):
+                raise ValueError(f"The release manifest returned HTTP {manifest_status}.")
+            if manifest_status == "200":
+                self.run(*curl, "--fail", "--output", str(path / "release.json.sig"), f"{url}/release.json.sig")
+                self.run("openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(self.channel_key),
+                         "-rawin", "-in", str(path / "release.json"), "-sigfile", str(path / "release.json.sig"))
+                manifest = read_json(path / "release.json")
+                if manifest.get("lockSha256") != hashlib.sha256((path / "flake.lock").read_bytes()).hexdigest():
+                    raise ValueError("The signed manifest and lockfile do not match.")
+                if "sourceSha256" in manifest:
+                    self.run(*curl[:-2], "--max-filesize", str(SOURCE_LIMIT), "--fail", "--output",
+                             str(path / "source.json"), f"{url}/source.json")
+                    data = (path / "source.json").read_bytes()
+                    decode_source(data, manifest)
+                    cached = self.source_release(self.downloaded_source)
+                    if not cached or manifest["sourceSequence"] > cached["manifest"]["sourceSequence"]:
+                        atomic_json(self.downloaded_source, {"manifest": manifest, "lock": new,
+                                                            "source": data.decode("utf-8")})
             saved = read_json(self.downloaded_lock) if self.downloaded_lock.is_file() else None
             if saved is None or release_epoch(new) > release_epoch(saved):
                 atomic_json(self.downloaded_lock, new)
@@ -220,6 +289,9 @@ class Store:
             latest = self.latest_release()
             if latest and release_epoch(latest) > release_epoch(running_lock):
                 update = lock_revision(latest)
+            source_update = self.offered_source(active)
+            if source_update:
+                update = source_update["manifest"]["sourceSha256"]
         except (OSError, ValueError):
             update = "invalid"
         journal = read_json(self.journal) if self.journal.exists() else None
@@ -255,15 +327,26 @@ class Store:
         self.run(str(checked_system(target) / "bin/switch-to-configuration"), "boot")
         self.run("sync", "-f", "/boot")
 
-    def build(self, settings, lock):
+    def build(self, settings, lock, source_release=None):
         if not all((self.core / name).is_file() for name in ("flake.nix", "configuration.nix")):
             raise ValueError("The installed configuration in /etc/nixos is missing.")
         with tempfile.TemporaryDirectory(prefix="build-", dir=self.root) as directory:
             source = Path(directory) / "source"
-            shutil.copytree(
-                self.core, source, symlinks=True,
-                ignore=shutil.ignore_patterns(".git", "releases", "result*", "candidate-settings.json"),
-            )
+            if source_release is None:
+                shutil.copytree(
+                    self.core, source, symlinks=True,
+                    ignore=shutil.ignore_patterns(".git", "releases", "result*", "candidate-settings.json"),
+                )
+            else:
+                data = source_release["source"].encode("utf-8")
+                write_source(source, decode_source(data, source_release["manifest"]))
+                site = self.core / "site"
+                if site.is_dir():
+                    shutil.copytree(site, source / "site")
+                install = self.core / "installation.json"
+                if install.is_file():
+                    shutil.copyfile(install, source / "installation.json")
+                atomic_json(source / "glacier-source.json", source_release)
             atomic_json(source / "candidate-settings.json", settings)
             atomic_json(source / "flake.lock", lock)
             flake = f"path:{source}#nixosConfigurations.installed.config.system.build.toplevel"
@@ -380,10 +463,16 @@ class Store:
                 raise ValueError("Restart or cancel the pending generation first.")
             if self.profile.resolve() != active:
                 raise ValueError("The running system and boot profile differ. Reboot or select a known-good entry.")
+            if operation == "select-release-channel":
+                self.select_release_channel(payload)
+                self.status("idle", "Update channel selected.")
+                return
             current = self.snapshot(active)
             lock = self.active_lock(active)
             target = None
             number = None
+            released_source = self.source_release(active / "glacier-source.json")
+            source_changed = False
             if operation == "apply":
                 settings = validate(payload)
             elif operation == "reset":
@@ -396,12 +485,18 @@ class Store:
                         return
                     self.check_release()
                 latest = self.latest_release()
-                if not latest or release_epoch(latest) <= release_epoch(lock):
+                source_update = self.offered_source(active)
+                if source_update:
+                    released_source = source_update
+                    source_changed = True
+                    lock = source_update["lock"]
+                elif latest and release_epoch(latest) > release_epoch(lock):
+                    lock = latest
+                else:
                     if operation == "automatic-update":
                         self.status("idle", "No newer tested release is available.")
                         return
                     raise ValueError("No newer maintainer-tested release is available.")
-                lock = latest
                 settings = current
             elif operation == "check-update":
                 self.check_release()
@@ -417,7 +512,8 @@ class Store:
                 number = payload
             else:
                 raise ValueError("Unsupported system operation.")
-            if target == active or (target is None and settings == current and lock == self.active_lock(active)):
+            if target == active or (target is None and not source_changed
+                                    and settings == current and lock == self.active_lock(active)):
                 self.commit(active, self.number_for(active))
                 self.status("idle", "The running generation already matches those settings.")
                 return
@@ -430,11 +526,13 @@ class Store:
             atomic_json(self.journal, journal)
             try:
                 if target is None:
-                    target = self.build(settings, lock)
+                    target = self.build(settings, lock, released_source) if released_source else self.build(settings, lock)
                 if self.snapshot(target) != settings:
                     raise ValueError("The built system does not contain the requested settings snapshot.")
                 if number is None and self.active_lock(target) != lock:
                     raise ValueError("The built system does not contain the requested release lock.")
+                if released_source and number is None and self.source_release(target / "glacier-source.json") != released_source:
+                    raise ValueError("The built system does not contain the requested Glacier source release.")
                 journal.update(phase="preparing", target=str(target))
                 atomic_json(self.journal, journal)
                 self.status("preparing", "Preparing the next boot…")

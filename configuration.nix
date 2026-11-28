@@ -9,7 +9,7 @@
     ./modules/networking.nix
     ./modules/audio.nix
     ./modules/updates.nix
-  ];
+  ] ++ lib.optional (builtins.pathExists ./site/default.nix) ./site/default.nix;
 
   system.stateVersion = "26.05";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];

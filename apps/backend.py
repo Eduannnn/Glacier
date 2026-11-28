@@ -16,16 +16,21 @@ from transactions import Store
 
 ADDRESS = "/run/nixos-user-settings/backend.sock"
 MUTATIONS = {"apply", "reset", "update", "check-update", "rollback", "cancel"}
+STEAM_ACTIONS = {
+    "steam-check-update": "check-update",
+    "steam-update": "update",
+    "steam-select-channel": "select-release-channel",
+}
 LIMIT = 65536
 
 
-def authorised(pid, uid):
+def authorised(pid, uid, action="org.nixos.user-settings.manage"):
     if uid == 0:
         return True
     proc_stat = Path(f"/proc/{pid}/stat").read_text()
     start_time = proc_stat.rsplit(")", 1)[1].split()[19]
     result = subprocess.run([
-        "pkcheck", "--action-id", "org.nixos.user-settings.manage",
+        "pkcheck", "--action-id", action,
         "--process", f"{pid},{start_time},{uid}", "--allow-user-interaction",
     ], stdin=subprocess.DEVNULL, timeout=120)
     return result.returncode == 0
@@ -61,10 +66,17 @@ class Request(socketserver.StreamRequestHandler):
         operation = request.get("operation")
         if operation == "status":
             return self.server.store.view()
-        if not isinstance(operation, str) or operation not in MUTATIONS:
+        if not isinstance(operation, str) or (operation not in MUTATIONS and operation not in STEAM_ACTIONS):
             raise ValueError("Unsupported system operation.")
         pid, uid, _ = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-        if not authorised(pid, uid):
+        if operation in STEAM_ACTIONS:
+            payload = request.get("payload")
+            valid_payload = payload in ("stable", "beta") if operation == "steam-select-channel" else payload is None
+            allowed = valid_payload and authorised(pid, uid, "org.nixos.user-settings.steam-update")
+            operation = STEAM_ACTIONS[operation]
+        else:
+            allowed = authorised(pid, uid)
+        if not allowed:
             raise ValueError("Linux administrator authorisation is required.")
         if not self.server.operation_lock.acquire(blocking=False):
             raise ValueError("Another system operation is in progress.")
