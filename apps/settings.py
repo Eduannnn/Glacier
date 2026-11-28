@@ -43,6 +43,8 @@ class Preferences(QWidget):
         self.waiting = False
         self.loaded = None
         self.fields = {}
+        self.preference_sections = []
+        self.applied_section = None
 
         sidebar = QFrame()
         sidebar.setObjectName("preferencesSidebar")
@@ -85,6 +87,7 @@ class Preferences(QWidget):
             "graphicsDriver": "Graphics driver", "adaptiveSync": "Gamescope adaptive sync",
         }
         for title, keys in groups.items():
+            self.preference_sections.append(keys)
             panel = self.add_section(title, " ".join(labels[key] for key in keys))
             group = QGroupBox()
             form = QFormLayout(group)
@@ -102,7 +105,6 @@ class Preferences(QWidget):
         self.pages.addWidget(self.no_matches)
         self.sections.currentRowChanged.connect(self.select_section)
         self.search.textChanged.connect(self.filter_sections)
-        self.sections.setCurrentRow(0)
 
         self.state = QLabel("Connecting to the system settings service…")
         self.state.setWordWrap(True)
@@ -116,9 +118,10 @@ class Preferences(QWidget):
         main.addLayout(row)
         self.restart_button = button("Restart now", self.do_restart, row)
         self.restart_button.setProperty("glacierPrimary", True)
-        self.undo = button("Discard edits", self.fill, row)
+        self.undo = button("Discard edits", lambda: self.fill(self.section_fields()), row)
         self.apply_button = button("Apply changes", self.apply, row)
         self.apply_button.setProperty("glacierPrimary", True)
+        self.sections.setCurrentRow(0)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -149,6 +152,7 @@ class Preferences(QWidget):
 
     def select_section(self, row):
         self.pages.setCurrentIndex(row if row >= 0 else self.pages.count() - 1)
+        self.controls()
 
     def filter_sections(self, query):
         terms = query.casefold().split()
@@ -161,6 +165,10 @@ class Preferences(QWidget):
                 visible.append(row)
         if self.sections.currentRow() not in visible:
             self.sections.setCurrentRow(visible[0] if visible else -1)
+
+    def section_fields(self):
+        row = self.sections.currentRow()
+        return self.preference_sections[row] if 0 <= row < len(self.preference_sections) else ()
 
     def open_updates(self):
         self.search.clear()
@@ -240,6 +248,8 @@ class Preferences(QWidget):
         if operation != "status":
             self.waiting = False
             if isinstance(result, Exception):
+                if operation == "patch":
+                    self.applied_section = None
                 QMessageBox.warning(self, "System operation", str(result))
             self.poll()
             self.controls()
@@ -253,11 +263,19 @@ class Preferences(QWidget):
             return
         if self.current is None or self.current.get("osUpdateChannel") != result.get("osUpdateChannel"):
             self.channels.setCurrentIndex(self.channels.findData(result.get("osUpdateChannel")))
+        previous = self.current
         self.current = result
         generation = result["current"]
         if self.loaded != generation:
-            self.fill()
+            preserve = set()
+            if previous and self.applied_section:
+                preserve = {key for key in self.fields.keys() - set(self.applied_section)
+                            if self.field_value(key) != previous["settings"].get(key, self.field_value(key))}
+            self.fill(self.fields.keys() - preserve)
+            self.applied_section = None
             self.loaded = generation
+        elif result["status"]["stage"] == "error":
+            self.applied_section = None
         version = result.get("releaseVersion")
         self.release.setText(f"Glacier {version}" if version else "Glacier · version unavailable")
         self.running_generation.setText(f"Running generation {generation}")
@@ -290,11 +308,19 @@ class Preferences(QWidget):
             self.state.setText(result["status"]["message"])
         self.controls()
 
-    def fill(self):
+    def field_value(self, key):
+        widget = self.fields[key]
+        if isinstance(widget, QCheckBox):
+            return widget.isChecked()
+        if isinstance(widget, QComboBox):
+            return widget.currentText()
+        return widget.text()
+
+    def fill(self, keys=None):
         if not self.current:
             return
         for key, value in self.current["settings"].items():
-            if key not in self.fields:
+            if key not in self.fields or (keys is not None and key not in keys):
                 continue
             widget = self.fields[key]
             if isinstance(widget, QCheckBox):
@@ -322,24 +348,21 @@ class Preferences(QWidget):
         self.cancel.setEnabled(available and pending and not busy)
         self.restart_button.setVisible(pending)
         self.restart_button.setEnabled(available and pending and not busy)
-        self.undo.setVisible(not pending)
-        self.apply_button.setVisible(not pending)
+        editing = not pending and bool(self.section_fields())
+        self.undo.setVisible(editing)
+        self.apply_button.setVisible(editing)
         self.progress.setVisible(self.waiting or busy)
 
     def apply(self):
-        values = {}
+        keys = self.section_fields()
         original = self.current["settings"]
-        for key, widget in self.fields.items():
-            if isinstance(widget, QCheckBox):
-                value = widget.isChecked()
-            elif isinstance(widget, QComboBox):
-                value = widget.currentText()
-            else:
-                value = widget.text()
-            if value != original[key]:
-                values[key] = value
+        values = {key: self.field_value(key) for key in keys if self.field_value(key) != original[key]}
+        if not values:
+            return
         try:
-            self.change("apply", validate(dict(self.current["preferences"], **values)))
+            validate(self.current["preferences"] | values)
+            self.applied_section = keys
+            self.change("patch", values)
         except ValueError as exc:
             QMessageBox.warning(self, "Check preferences", str(exc))
 
