@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
+from appearance import window_layout
 from client import request
 
 MARKER = Path("/run/glacier-boot-recovery")
@@ -42,31 +43,15 @@ def journal_excerpt(*args):
 def show_recovery(app, report):
     dialog = QDialog()
     dialog.setWindowTitle("Glacier Safe Mode")
-    dialog.setWindowFlag(Qt.WindowType.CustomizeWindowHint)
-    dialog.setWindowFlag(Qt.WindowType.WindowTitleHint)
     dialog.resize(690, 360)
-    layout = QVBoxLayout(dialog)
-    layout.setContentsMargins(22, 20, 22, 18)
-    layout.setSpacing(12)
-    header = QHBoxLayout()
-    layout.addLayout(header)
-    heading = QLabel("Glacier Safe Mode")
-    heading.setProperty("glacierHeading", True)
-    header.addWidget(heading)
-    header.addStretch()
     verify_title = f"Verify safe generation ({report['generation']})"
     verify = QPushButton(verify_title)
     verify.setAutoDefault(False)
     verify.setMinimumWidth(196)
     verify.setProperty("glacierPrimary", True)
-    header.addWidget(verify)
-    dismiss = QPushButton("×")
-    dismiss.setAccessibleName("Dismiss")
-    dismiss.setToolTip("Dismiss")
-    dismiss.setAutoDefault(False)
-    dismiss.setFixedWidth(36)
-    dismiss.clicked.connect(dialog.accept)
-    header.addWidget(dismiss)
+    layout = window_layout(dialog, action=verify)
+    layout.setContentsMargins(22, 14, 22, 18)
+    layout.setSpacing(12)
     attempted = report.get("attemptedGeneration")
     subject = f"Generation {attempted}" if type(attempted) is int else "The scheduled generation"
     card = QFrame()
@@ -99,9 +84,6 @@ def show_recovery(app, report):
     actions.addWidget(view)
     actions.addWidget(copy)
     actions.addStretch()
-    dismiss_button = QPushButton("Dismiss")
-    dismiss_button.clicked.connect(dialog.accept)
-    actions.addWidget(dismiss_button)
     feedback = QLabel()
     feedback.setWordWrap(True)
     layout.addWidget(feedback)
@@ -177,7 +159,8 @@ def show_recovery(app, report):
         viewer = QDialog(dialog)
         viewer.setWindowTitle("Glacier diagnostic logs")
         viewer.resize(820, 560)
-        panel = QVBoxLayout(viewer)
+        panel = window_layout(viewer, resizable=True)
+        panel.setContentsMargins(14, 10, 14, 10)
         text = QPlainTextEdit()
         text.setReadOnly(True)
         previous = report.get("previousBootId") or "-1"

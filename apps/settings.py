@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from appearance import apply_appearance
+from appearance import apply_appearance, window_layout
 from client import request
 from preferences import FIELDS, validate
 from recovery_dialog import read_report, show_recovery
@@ -91,11 +91,8 @@ class Preferences(QWidget):
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.hide()
-        layout = QVBoxLayout(self)
+        layout = window_layout(self, resizable=True)
         layout.setContentsMargins(20, 18, 20, 16)
-        heading = QLabel("System Preferences")
-        heading.setProperty("glacierHeading", True)
-        layout.addWidget(heading)
         layout.addWidget(self.tabs)
         layout.addWidget(self.state)
         layout.addWidget(self.progress)
@@ -298,4 +295,5 @@ if sys.argv[1:] == ["--boot-recovery"]:
     sys.exit(show_recovery(app, report))
 window = Preferences()
 window.show()
+window.tabs.setFocus()
 sys.exit(app.exec())

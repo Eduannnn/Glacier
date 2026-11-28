@@ -1,7 +1,9 @@
 """Shared Glacier appearance for the desktop tools."""
 from pathlib import Path
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QIcon, QPalette
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizeGrip, QVBoxLayout, QWidget
 
 
 def apply_appearance(app):
@@ -20,6 +22,8 @@ def apply_appearance(app):
     app.setPalette(palette)
 
     app.setStyleSheet("""
+        QFrame[glacierWindow="true"] { border: 1px solid #395366; background: #0b151f; }
+        QWidget[glacierTitleBar="true"] { background: #101c27; }
         QGroupBox, QFrame[glacierCard="true"] {
             background-color: #101c27;
             border: 1px solid #294454;
@@ -43,3 +47,73 @@ def apply_appearance(app):
         QTabBar::tab { padding: 7px 13px; }
         QTabBar::tab:selected { color: #b9eff6; border-bottom: 2px solid #b9eff6; }
     """)
+
+
+class TitleBar(QWidget):
+    def __init__(self, window, action, resizable):
+        super().__init__(window)
+        self.setProperty("glacierTitleBar", True)
+        self.resizable = resizable
+        row = QHBoxLayout(self)
+        row.setContentsMargins(14, 8, 8, 8)
+        title = QLabel(window.windowTitle())
+        title.setProperty("glacierHeading", True)
+        title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.addWidget(title)
+        row.addStretch()
+        if action is not None:
+            row.addWidget(action)
+        if resizable:
+            self.add_control(row, "−", "Minimize", window.showMinimized)
+            self.add_control(row, "□", "Maximize or restore", self.toggle_maximized)
+        self.add_control(row, "×", "Close", window.close)
+
+    def add_control(self, row, glyph, label, callback):
+        control = QPushButton(glyph)
+        control.setAccessibleName(label)
+        control.setToolTip(label)
+        control.setAutoDefault(False)
+        control.setFixedWidth(34)
+        control.clicked.connect(callback)
+        row.addWidget(control)
+
+    def toggle_maximized(self):
+        window = self.window()
+        if window.isMaximized():
+            window.showNormal()
+        else:
+            window.showMaximized()
+
+    def mousePressEvent(self, event):
+        handle = self.window().windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and handle and handle.startSystemMove():
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.resizable and event.button() == Qt.MouseButton.LeftButton:
+            self.toggle_maximized()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
+
+def window_layout(window, action=None, resizable=False):
+    window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+    shell = QVBoxLayout(window)
+    shell.setContentsMargins(0, 0, 0, 0)
+    frame = QFrame()
+    frame.setProperty("glacierWindow", True)
+    shell.addWidget(frame)
+    frame_layout = QVBoxLayout(frame)
+    frame_layout.setContentsMargins(1, 1, 1, 1)
+    frame_layout.setSpacing(0)
+    frame_layout.addWidget(TitleBar(window, action, resizable))
+    content = QVBoxLayout()
+    frame_layout.addLayout(content, 1)
+    if resizable:
+        grip = QSizeGrip(window)
+        grip.setAccessibleName("Resize window")
+        frame_layout.addWidget(grip, alignment=Qt.AlignmentFlag.AlignRight)
+    return content
