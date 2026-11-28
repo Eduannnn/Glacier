@@ -207,6 +207,30 @@ class TransactionTests(unittest.TestCase):
         self.store.reboot()
         self.assertTrue(self.store.view()["settings"]["decky"])
 
+    def test_interrupted_live_activation_restores_boot_and_running_preferences(self):
+        self.store.current = self.store.root / "current-system"
+        self.store.current.symlink_to(self.store.first)
+
+        def activate(target, changed):
+            self.store.current.unlink()
+            self.store.current.symlink_to(target)
+            if target != self.store.first:
+                raise KeyboardInterrupt
+
+        with patch.object(self.store, "can_activate_live", return_value=True):
+            with patch.object(self.store, "activate", side_effect=activate):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.store.apply("patch", {"decky": True})
+                self.assertNotEqual(self.store.active(), self.store.first)
+                self.assertEqual(self.store.booted.resolve(), self.store.first)
+                self.store.recover()
+
+        self.assertEqual(self.store.active(), self.store.first)
+        self.assertEqual(self.store.next_boot, self.store.first)
+        self.assertEqual(self.store.selected_number(), 1)
+        self.assertFalse(self.store.journal.exists())
+        self.assertFalse(self.store.view()["settings"]["decky"])
+
     def test_stage_commit_rollback_and_preserve_files(self):
         sentinels = []
         for filename in [

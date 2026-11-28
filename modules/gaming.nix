@@ -55,7 +55,11 @@ in {
       enable = true;
       args = [ "--backend" "drm" "--xwayland-count" "2" "--mangoapp" ]
         ++ lib.optional preferences.adaptiveSync "--adaptive-sync";
-      steamArgs = [ "-gamepadui" "-steamos3" "-steampal" "-pipewire-dmabuf" ];
+      steamArgs = [
+        "-gamepadui" "-steamos3" "-steampal" "-pipewire-dmabuf"
+        # Check Decky's active configuration on launch so toggling it leaves SDDM alone.
+        ''$(if [ -f /etc/systemd/system/decky-loader.service ]; then printf '%s' -cef-enable-debugging; fi)''
+      ];
       env = {
         STEAM_USE_MANGOAPP = "1";
         STEAM_MULTIPLE_XWAYLANDS = "1";

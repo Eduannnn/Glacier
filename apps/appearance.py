@@ -23,7 +23,9 @@ def apply_appearance(app):
 
     app.setStyleSheet("""
         QFrame[glacierWindow="true"] { border: 1px solid #395366; background: #0b151f; }
+        QFrame[glacierEdgeToEdge="true"] { border: 0; }
         QWidget[glacierTitleBar="true"] { background: #101c27; }
+        #preferencesSidebar QWidget[glacierTitleBar="true"] { background: transparent; }
         QGroupBox, QFrame[glacierCard="true"] {
             background-color: #101c27;
             border: 1px solid #294454;
@@ -70,7 +72,7 @@ def apply_appearance(app):
 
 
 class TitleBar(QWidget):
-    def __init__(self, window, resizable, brand, title_inset):
+    def __init__(self, window, resizable, title_inset, *, brand=None, title=None, controls=True):
         super().__init__(window)
         self.setProperty("glacierTitleBar", True)
         self.resizable = resizable
@@ -81,11 +83,15 @@ class TitleBar(QWidget):
             logo.setPixmap(window.windowIcon().pixmap(26, 26))
             logo.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             row.addWidget(logo, alignment=Qt.AlignmentFlag.AlignVCenter)
-        title = QLabel(brand or window.windowTitle())
-        title.setProperty("glacierHeading", True)
-        title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        row.addWidget(title, alignment=Qt.AlignmentFlag.AlignVCenter)
+        text = window.windowTitle() if title is None else title
+        if text:
+            label = QLabel(text)
+            label.setProperty("glacierHeading", True)
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            row.addWidget(label, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addStretch()
+        if not controls:
+            return
         if resizable:
             self.add_control(row, "−", "Minimize", window.showMinimized)
             self.add_control(row, "□", "Maximize or restore", self.toggle_maximized)
@@ -122,17 +128,28 @@ class TitleBar(QWidget):
             super().mouseDoubleClickEvent(event)
 
 
-def window_layout(window, *, resizable=False, brand=None, title_inset=14):
+def window_layout(window, *, resizable=False, brand=None, title_inset=14, sidebar=None):
     window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
     shell = QVBoxLayout(window)
     shell.setContentsMargins(0, 0, 0, 0)
     frame = QFrame()
     frame.setProperty("glacierWindow", True)
     shell.addWidget(frame)
-    frame_layout = QVBoxLayout(frame)
-    frame_layout.setContentsMargins(1, 1, 1, 1)
+    frame_layout = QVBoxLayout()
     frame_layout.setSpacing(0)
-    frame_layout.addWidget(TitleBar(window, resizable, brand, title_inset))
+    if sidebar is None:
+        frame.setLayout(frame_layout)
+        frame_layout.setContentsMargins(1, 1, 1, 1)
+        frame_layout.addWidget(TitleBar(window, resizable, title_inset, brand=brand, title=brand))
+    else:
+        frame.setProperty("glacierEdgeToEdge", True)
+        columns = QHBoxLayout(frame)
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(0)
+        columns.addWidget(sidebar)
+        columns.addLayout(frame_layout, 1)
+        sidebar.layout().insertWidget(0, TitleBar(window, resizable, 0, brand=brand, title=brand, controls=False))
+        frame_layout.addWidget(TitleBar(window, resizable, title_inset, title=""))
     content = QVBoxLayout()
     frame_layout.addLayout(content, 1)
     if resizable:

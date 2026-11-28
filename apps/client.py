@@ -1,6 +1,7 @@
 """Wire protocol shared by the desktop client and its smoke tests."""
 import json
 import socket
+import subprocess
 
 ADDRESS = "/run/nixos-user-settings/backend.sock"
 
@@ -22,3 +23,12 @@ def available_update(status):
     if not status.get("pending") and update and update != "invalid":
         return update
     return None
+
+
+def restart():
+    try:
+        result = subprocess.run(["systemctl", "reboot"], capture_output=True, text=True, timeout=45)
+    except subprocess.TimeoutExpired:
+        raise ValueError("The system did not respond to the restart request.") from None
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "The system declined the restart request.")

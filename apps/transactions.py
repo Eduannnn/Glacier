@@ -21,9 +21,16 @@ CORE = Path("/etc/nixos")
 PROFILE = Path("/nix/var/nix/profiles/system")
 RECOVERY_MARKER = Path("/run/glacier-boot-recovery")
 BOOTED = Path("/run/booted-system")
+CURRENT = Path("/run/current-system")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 SYSTEM_PATH = re.compile(r"/nix/store/[0-9a-z]{32}-nixos-system-[^/\n]+")
 GENERATION_LIMIT = 10
+LIVE_PREFERENCES = frozenset({"decky", "sunshine", "lutris", "vlc", "automaticUpdates", "bluetooth", "ssh"})
+LIVE_PHASES = {"activating", "activated"}
+LIVE_UNITS = {
+    "decky": "decky-loader.service", "ssh": "sshd.service",
+    "bluetooth": "bluetooth.service", "automaticUpdates": "nixos-user-settings-auto.timer",
+}
 
 
 def sync_parent(path):
@@ -94,8 +101,9 @@ def checked_system(path):
 
 
 class Store:
-    def __init__(self, root=ROOT, core=CORE, profile=PROFILE, booted=BOOTED, boot_id=BOOT_ID):
+    def __init__(self, root=ROOT, core=CORE, profile=PROFILE, booted=BOOTED, boot_id=BOOT_ID, current=None):
         self.root, self.core, self.profile, self.booted, self.boot_id = root, core, profile, booted, boot_id
+        self.current = current if current is not None else (CURRENT if booted == BOOTED else booted)
         self.root.mkdir(mode=0o700, exist_ok=True)
         self.history = root / "history"
         self.history.mkdir(mode=0o700, exist_ok=True)
@@ -129,7 +137,7 @@ class Store:
         return self.boot_id.read_text().strip()
 
     def active(self):
-        return checked_system(self.booted.resolve())
+        return checked_system(self.current.resolve() if self.current.is_symlink() else self.booted.resolve())
 
     def generations(self):
         entries = {}
@@ -359,6 +367,55 @@ class Store:
         self.run(str(checked_system(target) / "bin/switch-to-configuration"), "boot")
         self.run("sync", "-f", "/boot")
 
+    def can_activate_live(self, before, target):
+        for artifact in ("kernel", "kernel-modules", "initrd",
+                         "etc/systemd/system/display-manager.service",
+                         "etc/systemd/system/nixos-user-settings.service"):
+            old, new = before / artifact, target / artifact
+            if old.exists() != new.exists() or (old.exists() and old.resolve() != new.resolve()):
+                return False
+        try:
+            return (before / "kernel-params").read_bytes() == (target / "kernel-params").read_bytes()
+        except FileNotFoundError:
+            return False
+
+    def activate(self, target, changed):
+        # NixOS 'test' activates services and packages while retaining the current boot default.
+        self.run(str(checked_system(target) / "bin/switch-to-configuration"), "test")
+        if self.active() != target:
+            raise ValueError("The new configuration did not become active.")
+
+        # New optional units can be wanted by targets that were already active.
+        for key in LIVE_UNITS.keys() & set(changed):
+            unit = LIVE_UNITS[key]
+            self.set_live_unit(target / "etc/systemd/system", ["systemctl"], unit)
+        if "sunshine" in changed:
+            users = json.loads(self.run("loginctl", "list-users", "--json=short", capture=True))
+            for user in users:
+                command = ["systemctl", "--user", f"--machine={user['user']}@.host"]
+                if self.unit_active(command, "graphical-session.target"):
+                    self.set_live_unit(target / "etc/systemd/user", command, "sunshine.service")
+
+    def unit_active(self, command, unit):
+        try:
+            self.run(*command, "is-active", "--quiet", unit)
+        except subprocess.CalledProcessError as error:
+            if error.returncode in (3, 4):
+                return False
+            raise
+        return True
+
+    def set_live_unit(self, directory, command, unit):
+        definition = directory / unit
+        if definition.is_file():
+            self.run(*command, "start", unit)
+        elif self.unit_active(command, unit):
+            self.run(*command, "stop", unit)
+
+    def restore_live(self, journal):
+        self.restore(journal)
+        self.activate(checked_system(Path(journal["base"])), journal["livePreferences"])
+
     def build(self, settings, lock, source_release=None):
         if not all((self.core / name).is_file() for name in ("flake.nix", "configuration.nix")):
             raise ValueError("The installed configuration in /etc/nixos is missing.")
@@ -458,7 +515,7 @@ class Store:
 
     def record_boot_recovery(self, journal, active):
         # A report is only written after booted-system matches the restored base.
-        if active != Path(journal["base"]) or self.profile.resolve() != active:
+        if self.booted.resolve() != active or active != Path(journal["base"]) or self.profile.resolve() != active:
             return
         report = {
             "time": datetime.now(timezone.utc).isoformat(),
@@ -533,7 +590,7 @@ class Store:
                 self.align(active)
                 self.finish_recovery(active)
                 if not self.status_file.exists() or read_json(self.status_file)["stage"] in {
-                    "evaluating", "building", "preparing", "checking",
+                    "evaluating", "building", "preparing", "checking", "activating",
                 }:
                     self.status("idle", "Ready.")
                 return
@@ -541,7 +598,19 @@ class Store:
             same_boot = journal["bootId"] == self.boot_session()
             if same_boot and journal["phase"] == "scheduled":
                 return
-            if journal.get("target") == str(active) and not same_boot:
+            if same_boot and journal["phase"] in LIVE_PHASES:
+                if journal["phase"] == "activated" and journal["target"] == str(active):
+                    self.boot(active)
+                    self.commit(active, self.number_for(active))
+                    self.finish_recovery(active)
+                    self.status("idle", "Changes applied. No restart needed.")
+                else:
+                    self.restore_live(journal)
+                    self.align(self.active())
+                    self.finish_recovery(self.active())
+                    self.status("error", "Activation was interrupted. The previous configuration was restored.")
+                return
+            if journal.get("target") == str(self.booted.resolve()) and not same_boot:
                 number = self.number_for(active)
                 if journal.get("trial"):
                     self.clear_boot_trial()
@@ -638,6 +707,8 @@ class Store:
                 self.status("idle", "The running generation already matches those settings.")
                 return
 
+            changed = {key for key in current.keys() | settings.keys() if current.get(key) != settings.get(key)}
+            wants_live = operation in {"apply", "patch"} and changed <= LIVE_PREFERENCES
             journal = {
                 "phase": "building", "bootId": self.boot_session(), "base": str(active),
                 "baseGeneration": self.selected_number(),
@@ -653,9 +724,10 @@ class Store:
                     raise ValueError("The built system does not contain the requested release lock.")
                 if released_source and number is None and self.source_release(target / "glacier-source.json") != released_source:
                     raise ValueError("The built system does not contain the requested Glacier source release.")
+                live = wants_live and self.can_activate_live(active, target)
                 journal.update(phase="preparing", target=str(target))
                 atomic_json(self.journal, journal)
-                self.status("preparing", "Preparing the next boot…")
+                self.status("preparing", "Preparing activation…" if live else "Preparing the next boot…")
                 if number is None:
                     self.run("nix-env", "--profile", str(self.profile), "--set", str(target))
                     number = self.selected_number()
@@ -663,6 +735,18 @@ class Store:
                     self.set_profile(number)
                 if self.profile.resolve() != target:
                     raise ValueError("The candidate profile did not point to the expected generation.")
+                if live:
+                    journal.update(phase="activating", targetGeneration=number, livePreferences=sorted(changed))
+                    atomic_json(self.journal, journal)
+                    self.status("activating", "Applying changes without restarting…")
+                    self.activate(target, changed)
+                    journal["phase"] = "activated"
+                    atomic_json(self.journal, journal)
+                    self.boot(target)
+                    self.commit(target, number)
+                    self.finish_recovery(target)
+                    self.status("idle", "Changes applied. No restart needed.")
+                    return
                 trial = self.supports_boot_trial()
                 if trial:
                     journal["trial"] = True
@@ -677,7 +761,11 @@ class Store:
                 ready = f"Glacier {version}" if version else f"Generation {number}"
                 self.status("scheduled", f"{ready} is ready. Restart when convenient.")
             except Exception:
-                if journal["phase"] != "building":
+                if journal["phase"] in LIVE_PHASES:
+                    if self.journal.exists():
+                        self.restore_live(journal)
+                        self.align(self.active())
+                elif journal["phase"] != "building":
                     # Keep the journal if restoring the bootloader also fails.
                     self.restore(journal)
                 self.cleanup()

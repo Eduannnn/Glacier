@@ -35,7 +35,7 @@ let
     name = "glss";
     entry = ../apps/glss.py;
     files = [ ../apps/client.py ];
-    tools = with pkgs; [ fzf polkit power-profiles-daemon xdg-utils ];
+    tools = with pkgs; [ fzf polkit power-profiles-daemon systemd xdg-utils ];
   }).overrideAttrs {
     postInstall = ''
       ln -s glss "$out/bin/glacier"
@@ -223,9 +223,17 @@ in {
       origin_web_ui_allowed = "pc";
     };
   };
-  networking.nftables.enable = lib.mkIf prefs.sunshine true;
-  networking.firewall.extraInputRules = lib.mkIf prefs.sunshine ''
-    ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } tcp dport { 47984, 47989, 48010 } accept
-    ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } udp dport { 47998, 47999, 48000, 48002, 48010 } accept
-  '';
+  # Keep the host firewall backend when Sunshine is toggled so this stays a live change.
+  networking.firewall = lib.mkIf prefs.sunshine {
+    extraInputRules = lib.mkIf config.networking.nftables.enable ''
+      ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } tcp dport { 47984, 47989, 48010 } accept
+      ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } udp dport { 47998, 47999, 48000, 48002, 48010 } accept
+    '';
+    extraCommands = lib.mkIf (!config.networking.nftables.enable) ''
+      for subnet in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+        iptables -w -A nixos-fw -s "$subnet" -p tcp -m multiport --dports 47984,47989,48010 -j nixos-fw-accept
+        iptables -w -A nixos-fw -s "$subnet" -p udp -m multiport --dports 47998,47999,48000,48002,48010 -j nixos-fw-accept
+      done
+    '';
+  };
 }

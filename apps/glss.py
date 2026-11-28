@@ -6,7 +6,7 @@ import subprocess
 import sys
 from contextlib import contextmanager
 
-from client import available_update, request
+from client import available_update, request, restart
 from preferences import FIELDS, validate
 
 FEATURES = {
@@ -23,6 +23,7 @@ ACTIONS = (
     ("check", "Check for updates", "Check the current signed OTA channel", ("check",)),
     ("update", "Install an update", "Prepare the available update for the next reboot", ("update",)),
     ("channel", "Change update channel", "Choose Glacier Stable or Glacier Beta", ("channel", None)),
+    ("restart", "Restart to apply changes", "Activate the prepared generation", ("restart",)),
     ("pending", "Pending changes", "Show a staged generation and its preferences", ("pending",)),
     ("rollback", "Rollback a generation", "Choose an earlier generation for the next reboot", ("rollback", None)),
     ("status", "System information", "Show kernel, generation, release and feature status", ("status",)),
@@ -130,6 +131,10 @@ def run(action, target=None):
         subprocess.run(["restore-gamemode-shortcut"], check=True)
     elif action == "status":
         show_status(request("status"))
+    elif action == "restart":
+        if not request("status")["pending"]:
+            raise ValueError("There is no prepared change waiting for a restart.")
+        restart()
     elif action == "pending":
         print_pending(request("status"))
     elif action == "channel":
@@ -177,6 +182,9 @@ def choose():
                            for g in generations], "Restore generation") if generations else None
         if generation:
             run("rollback", int(generation))
+        return
+    if selection == "restart" and pick([("restart", "Restart now after saving your work")],
+                                       "Confirm restart") is None:
         return
     if selection == "reset" and pick([("reset", "Restore defaults and keep all personal files")],
                                      "Confirm reset") is None:

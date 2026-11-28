@@ -23,11 +23,24 @@ in pkgs.testers.runNixOSTest {
     environment.systemPackages = [ backend pkgs.python3 ];
     system.systemBuilderCommands = ''
       ln -s ${source}/flake.lock "$out/release-lock.json"
-      ln -s ${pkgs.writeText "fixture-settings.json" (builtins.toJSON {
+      ln -s ${pkgs.writeText "fixture-settings.json" (builtins.toJSON ({
         schemaVersion = 1;
         bluetooth = config.networking.hostName != "failed-trial";
-      })} "$out/user-settings.json"
+      } // lib.optionalAttrs config.systemd.services.decky-loader.enable {
+        lutris = true;
+        decky = true;
+      }))} "$out/user-settings.json"
     '';
+    systemd.services.decky-loader = {
+      enable = lib.mkDefault false;
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.coreutils}/bin/touch /run/glacier-live-feature";
+      };
+    };
+    specialisation.live.configuration.systemd.services.decky-loader.enable = lib.mkForce true;
     specialisation.failed.configuration.networking.hostName = lib.mkForce "failed-trial";
     systemd.services.glacier-boot-recovery = lib.mkIf (config.networking.hostName != "failed-trial") {
       wantedBy = [ "multi-user.target" ];
@@ -103,5 +116,33 @@ in pkgs.testers.runNixOSTest {
     machine.succeed("test ! -e /run/glacier-boot-recovery")
     machine.succeed("test -s /var/log/glacier/boot-recovery.log")
     machine.succeed("test -s /var/lib/user-settings/latest-verified-generation.json")
+
+    machine.succeed("""
+      export PYTHONPATH=${backend}/libexec
+      python3 - <<'PY'
+    from pathlib import Path
+    from transactions import Store
+    store = Store()
+    target = (Path("/run/booted-system") / "specialisation/live").resolve()
+    assert store.can_activate_live(store.active(), target)
+    boot_id = store.boot_session()
+    store.build = lambda settings, lock: target
+    store.apply("patch", {"lutris": True, "decky": True})
+    assert store.boot_session() == boot_id
+    assert store.active() == target
+    assert store.booted.resolve() != target
+    assert store.profile.resolve() == target
+    assert not store.view()["pending"]
+    assert store.view()["settings"]["lutris"]
+    PY
+    """)
+    machine.wait_for_unit("decky-loader.service")
+    machine.succeed("test -f /run/glacier-live-feature")
+    machine.succeed("test ! -e /var/lib/user-settings/transaction.json")
+    live_path = machine.succeed("readlink -f /run/current-system").strip()
+
+    machine.reboot()
+    machine.wait_for_unit("glacier-boot-recovery.service")
+    assert machine.succeed("readlink -f /run/booted-system").strip() == live_path
   '';
 }

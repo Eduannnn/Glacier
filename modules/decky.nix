@@ -57,6 +57,4 @@ in lib.mkIf config.systemPreferences.resolved.decky {
       TimeoutStopSec = 15;
     };
   };
-
-  programs.steam.gamescopeSession.steamArgs = lib.mkAfter [ "-cef-enable-debugging" ];
 }

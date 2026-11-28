@@ -7,6 +7,11 @@ let
     mkdir "$state/recovery-notified" 2>/dev/null || exit 0
     exec /run/current-system/sw/bin/system-preferences --boot-recovery
   '';
+  launcherIcon = pkgs.writeShellScript "glacier-plasma-launcher-icon" ''
+    exec ${lib.getExe' pkgs.kdePackages.qttools "qdbus"} \
+      org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript \
+      "$(${pkgs.coreutils}/bin/cat ${./glacier-launcher-icon.js})"
+  '';
   glacierAppearance = pkgs.runCommand "glacier-plasma-appearance" { } ''
     wallpaper="$out/share/wallpapers/Glacier"
     theme="$out/share/plasma/look-and-feel/org.glacier.desktop"
@@ -30,7 +35,6 @@ let
         }
     }
     JS
-    install -Dm644 ${./glacier-launcher-icon.js} "$out/share/plasma/shells/org.kde.plasma.desktop/contents/updates/org.glacier.launcher-icon-v2.js"
     mkdir -p "$out/share/icons/hicolor/scalable/apps"
     cp ${./glacier-icon.svg} "$out/share/icons/hicolor/scalable/apps/glacier-launcher.svg"
     sed 's/viewBox="0 0 165 140"/viewBox="-35 -47.5 235 235"/' ${./glacier-icon.svg} > "$out/share/icons/hicolor/scalable/apps/glacier-kickoff.svg"
@@ -57,6 +61,18 @@ in {
     Exec=${recoveryNotice}
     OnlyShowIn=KDE;
   '';
+
+  # Keep the upstream Plasma shell in one package so the locker can validate its QML paths.
+  systemd.user.services.glacier-plasma-launcher-icon = {
+    description = "Set the Glacier launcher icon on existing Plasma panels";
+    after = [ "plasma-plasmashell.service" ];
+    wantedBy = [ "plasma-workspace.target" ];
+    partOf = [ "plasma-workspace.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = launcherIcon;
+    };
+  };
 
   services.flatpak.enable = true;
   systemd.services.glacier-flathub = {

@@ -11,11 +11,11 @@ from PyQt6.QtWidgets import (
 )
 
 from appearance import apply_appearance, window_layout
-from client import available_update, request
+from client import available_update, request, restart
 from preferences import FIELDS, validate
 from recovery_dialog import read_report, show_recovery
 
-BUSY = {"checking", "evaluating", "building", "preparing"}
+BUSY = {"checking", "evaluating", "building", "preparing", "activating"}
 
 
 class Results(QObject):
@@ -44,18 +44,11 @@ class Preferences(QWidget):
         self.loaded = None
         self.fields = {}
 
-        layout = window_layout(self, resizable=True, brand="Glacier")
-        layout.setContentsMargins(0, 0, 0, 0)
-        split = QHBoxLayout()
-        split.setSpacing(0)
-        layout.addLayout(split, 1)
-
         sidebar = QFrame()
         sidebar.setObjectName("preferencesSidebar")
         sidebar.setFixedWidth(198)
-        split.addWidget(sidebar)
         navigation = QVBoxLayout(sidebar)
-        navigation.setContentsMargins(12, 16, 12, 10)
+        navigation.setContentsMargins(12, 4, 12, 10)
         navigation.setSpacing(12)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Find a setting")
@@ -70,10 +63,9 @@ class Preferences(QWidget):
         self.update_notice.setProperty("glacierPrimary", True)
         self.update_notice.hide()
 
-        main = QVBoxLayout()
+        main = window_layout(self, resizable=True, brand="Glacier", sidebar=sidebar)
         main.setContentsMargins(24, 19, 24, 12)
         main.setSpacing(12)
-        split.addLayout(main, 1)
         self.pages = QStackedWidget()
         self.pages.setObjectName("preferencesContent")
         main.addWidget(self.pages, 1)
@@ -122,6 +114,8 @@ class Preferences(QWidget):
         row = QHBoxLayout()
         row.addStretch()
         main.addLayout(row)
+        self.restart_button = button("Restart now", self.do_restart, row)
+        self.restart_button.setProperty("glacierPrimary", True)
         self.undo = button("Discard edits", self.fill, row)
         self.apply_button = button("Apply changes", self.apply, row)
         self.apply_button.setProperty("glacierPrimary", True)
@@ -219,7 +213,8 @@ class Preferences(QWidget):
         self.cancel = button("Cancel pending restart change", lambda: self.change("cancel"), actions)
 
     def submit(self, operation, payload=None):
-        future = self.executor.submit(request, operation, payload, 3 if operation == "status" else 125)
+        future = (self.executor.submit(restart) if operation == "restart"
+                  else self.executor.submit(request, operation, payload, 3 if operation == "status" else 125))
 
         def complete(done):
             try:
@@ -325,6 +320,10 @@ class Preferences(QWidget):
         self.check_button.setEnabled(bool(enabled and self.current.get("updateChannel")))
         self.update_button.setEnabled(bool(enabled and self.current.get("update") not in (None, "invalid")))
         self.cancel.setEnabled(available and pending and not busy)
+        self.restart_button.setVisible(pending)
+        self.restart_button.setEnabled(available and pending and not busy)
+        self.undo.setVisible(not pending)
+        self.apply_button.setVisible(not pending)
         self.progress.setVisible(self.waiting or busy)
 
     def apply(self):
@@ -343,6 +342,13 @@ class Preferences(QWidget):
             self.change("apply", validate(dict(self.current["preferences"], **values)))
         except ValueError as exc:
             QMessageBox.warning(self, "Check preferences", str(exc))
+
+    def do_restart(self):
+        if self.confirm("Restart Glacier now to apply the prepared changes? Save your work first."):
+            self.waiting = True
+            self.state.setText("Requesting restart…")
+            self.controls()
+            self.submit("restart")
 
     def do_reset(self):
         if self.confirm("Restore the default system preferences on the next restart?"):
