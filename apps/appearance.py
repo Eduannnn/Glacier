@@ -70,21 +70,21 @@ def apply_appearance(app):
 
 
 class TitleBar(QWidget):
-    def __init__(self, window, resizable, brand):
+    def __init__(self, window, resizable, brand, title_inset):
         super().__init__(window)
         self.setProperty("glacierTitleBar", True)
         self.resizable = resizable
         row = QHBoxLayout(self)
-        row.setContentsMargins(14, 8, 8, 8)
+        row.setContentsMargins(title_inset, 8, 8, 8)
         if brand:
             logo = QLabel()
             logo.setPixmap(window.windowIcon().pixmap(26, 26))
             logo.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            row.addWidget(logo)
+            row.addWidget(logo, alignment=Qt.AlignmentFlag.AlignVCenter)
         title = QLabel(brand or window.windowTitle())
         title.setProperty("glacierHeading", True)
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        row.addWidget(title)
+        row.addWidget(title, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addStretch()
         if resizable:
             self.add_control(row, "−", "Minimize", window.showMinimized)
@@ -122,7 +122,7 @@ class TitleBar(QWidget):
             super().mouseDoubleClickEvent(event)
 
 
-def window_layout(window, *, resizable=False, brand=None):
+def window_layout(window, *, resizable=False, brand=None, title_inset=14):
     window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
     shell = QVBoxLayout(window)
     shell.setContentsMargins(0, 0, 0, 0)
@@ -132,7 +132,7 @@ def window_layout(window, *, resizable=False, brand=None):
     frame_layout = QVBoxLayout(frame)
     frame_layout.setContentsMargins(1, 1, 1, 1)
     frame_layout.setSpacing(0)
-    frame_layout.addWidget(TitleBar(window, resizable, brand))
+    frame_layout.addWidget(TitleBar(window, resizable, brand, title_inset))
     content = QVBoxLayout()
     frame_layout.addLayout(content, 1)
     if resizable:
