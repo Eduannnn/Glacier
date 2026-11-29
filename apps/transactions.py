@@ -322,6 +322,8 @@ class Store:
         except (OSError, ValueError):
             update = "invalid"
         journal = read_json(self.journal) if self.journal.exists() else None
+        if journal and journal.get("previous"):
+            journal = journal["previous"]
         pending = bool(journal and journal["phase"] == "scheduled")
         pending_effective = checked_system(Path(journal["target"])) / "effective-preferences.json" if pending else None
         effective = active / "effective-preferences.json"
@@ -341,7 +343,8 @@ class Store:
                 for number, system in sorted(entries.items(), reverse=True)
             ],
             "pending": pending,
-            "pendingSettings": read_json(self.pending) if pending else None,
+            "pendingGeneration": journal["targetGeneration"] if pending else None,
+            "pendingSettings": self.snapshot(Path(journal["target"])) if pending else None,
             "pendingEffectiveSettings": read_json(pending_effective)
                 if pending_effective and pending_effective.is_file() else {},
             "status": status,
@@ -583,6 +586,17 @@ class Store:
             self.status("idle", message)
             return {"message": message}
 
+    def restore_staged(self, journal):
+        previous = journal["previous"]
+        target = checked_system(Path(previous["target"]))
+        self.set_profile(previous["targetGeneration"])
+        self.boot(target)
+        if previous.get("trial"):
+            self.run("bootctl", "set-default", f'nixos-generation-{previous["baseGeneration"]}.conf')
+            self.run("bootctl", "set-oneshot", f'nixos-generation-{previous["targetGeneration"]}.conf')
+        atomic_json(self.pending, self.snapshot(target))
+        atomic_json(self.journal, previous)
+
     def recover(self):
         # Called once per service start and at boot, before accepting requests.
         with self.take_lock():
@@ -598,6 +612,10 @@ class Store:
             journal = read_json(self.journal)
             same_boot = journal["bootId"] == self.boot_session()
             if same_boot and journal["phase"] == "scheduled":
+                return
+            if same_boot and journal.get("previous"):
+                self.restore_staged(journal)
+                self.status("scheduled", "The earlier changes are ready. Restart when convenient.")
                 return
             if same_boot and journal["phase"] in LIVE_PHASES:
                 if journal["phase"] == "activated" and journal["target"] == str(active):
@@ -645,19 +663,26 @@ class Store:
                 self.cleanup()
                 self.status("idle", "The restart change was cancelled.")
                 return
-            if self.journal.exists():
-                raise ValueError("Restart or cancel the pending generation first.")
-            if self.profile.resolve() != active:
+            previous = read_json(self.journal) if self.journal.exists() else None
+            if previous:
+                if (operation != "patch" or previous["phase"] != "scheduled"
+                        or previous["bootId"] != self.boot_session()
+                        or previous["base"] != str(active)
+                        or self.selected_number() != previous["targetGeneration"]
+                        or self.profile.resolve() != Path(previous["target"])):
+                    raise ValueError("Restart or cancel the pending generation first.")
+            elif self.profile.resolve() != active:
                 raise ValueError("The running system and boot profile differ. Reboot or select a known-good entry.")
             if operation == "select-release-channel":
                 self.select_release_channel(payload)
                 self.status("idle", "Update channel selected.")
                 return
-            current = self.snapshot(active)
-            lock = self.active_lock(active)
+            configuration = checked_system(Path(previous["target"])) if previous else active
+            current = self.snapshot(configuration)
+            lock = self.active_lock(configuration)
             target = None
             number = None
-            released_source = self.source_release(active / "glacier-source.json")
+            released_source = self.source_release(configuration / "glacier-source.json")
             source_changed = False
             if operation == "apply":
                 settings = validate(payload)
@@ -702,20 +727,24 @@ class Store:
                 number = payload
             else:
                 raise ValueError("Unsupported system operation.")
+            if previous and settings == current:
+                self.status("scheduled", "The pending configuration already matches those settings.")
+                return
             if target == active or (target is None and not source_changed
-                                    and settings == current and lock == self.active_lock(active)):
+                                    and not previous and settings == current and lock == self.active_lock(active)):
                 self.commit(active, self.number_for(active))
                 self.status("idle", "The running generation already matches those settings.")
                 return
 
             changed = {key for key in current.keys() | settings.keys() if current.get(key) != settings.get(key)}
-            wants_live = operation in {"apply", "patch"} and changed <= LIVE_PREFERENCES
+            wants_live = not previous and operation in {"apply", "patch"} and changed <= LIVE_PREFERENCES
             journal = {
                 "phase": "building", "bootId": self.boot_session(), "base": str(active),
-                "baseGeneration": self.selected_number(),
+                "baseGeneration": previous["baseGeneration"] if previous else self.selected_number(),
             }
-            atomic_json(self.pending, settings)
-            atomic_json(self.journal, journal)
+            if not previous:
+                atomic_json(self.pending, settings)
+                atomic_json(self.journal, journal)
             try:
                 if target is None:
                     target = self.build(settings, lock, released_source) if released_source else self.build(settings, lock)
@@ -726,6 +755,8 @@ class Store:
                 if released_source and number is None and self.source_release(target / "glacier-source.json") != released_source:
                     raise ValueError("The built system does not contain the requested Glacier source release.")
                 live = wants_live and self.can_activate_live(active, target)
+                if previous:
+                    journal["previous"] = previous
                 journal.update(phase="preparing", target=str(target))
                 atomic_json(self.journal, journal)
                 self.status("preparing", "Preparing activation…" if live else "Preparing the next boot…")
@@ -754,14 +785,20 @@ class Store:
                     atomic_json(self.journal, journal)
                     self.run("bootctl", "set-default", f'nixos-generation-{journal["baseGeneration"]}.conf')
                 self.boot(target)
-                journal.update(phase="scheduled", targetGeneration=number)
-                atomic_json(self.journal, journal)
                 if trial:
                     self.run("bootctl", "set-oneshot", f"nixos-generation-{number}.conf")
+                atomic_json(self.pending, settings)
+                scheduled = dict(journal, phase="scheduled", targetGeneration=number)
+                scheduled.pop("previous", None)
+                atomic_json(self.journal, scheduled)
                 version = release_version(released_source) if source_changed else None
                 ready = f"Glacier {version}" if version else f"Generation {number}"
                 self.status("scheduled", f"{ready} is ready. Restart when convenient.")
             except Exception:
+                if previous:
+                    if "previous" in journal:
+                        self.restore_staged(journal)
+                    raise
                 if journal["phase"] in LIVE_PHASES:
                     if self.journal.exists():
                         self.restore_live(journal)

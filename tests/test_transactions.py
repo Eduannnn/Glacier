@@ -356,6 +356,32 @@ class TransactionTests(unittest.TestCase):
         self.assertFalse(self.store.prune_pending.exists())
         self.assertEqual(self.store.next_boot, self.store.first)
 
+    def test_new_edits_merge_into_pending_configuration_with_one_reboot(self):
+        self.store.apply("patch", {"hostname": "lounge"})
+        self.store.apply("patch", {"vlc": True})
+        view = self.store.view()
+        self.assertFalse(view["settings"]["vlc"])
+        self.assertEqual(view["pendingGeneration"], 3)
+        self.assertTrue(view["pendingSettings"]["vlc"])
+        self.assertEqual(view["pendingSettings"]["hostname"], "lounge")
+        self.store.reboot()
+        self.assertTrue(self.store.view()["settings"]["vlc"])
+        self.assertEqual(self.store.view()["settings"]["hostname"], "lounge")
+
+    def test_failed_replacement_keeps_previously_staged_changes(self):
+        self.store.apply("patch", {"hostname": "lounge"})
+        original = self.store.view()["pendingGeneration"]
+        self.store.fail_build = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.store.apply("patch", {"vlc": True})
+        self.store.fail_build = False
+        self.store.fail_boot = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.store.apply("patch", {"vlc": True})
+        self.assertEqual(self.store.selected_number(), original)
+        self.assertEqual(self.store.view()["pendingSettings"]["hostname"], "lounge")
+        self.assertNotIn("vlc", self.store.view()["pendingSettings"])
+
     def test_concurrent_and_pending_operations(self):
         with self.store.take_lock(), self.assertRaisesRegex(ValueError, "in progress"):
             self.store.apply("reset", None)

@@ -304,14 +304,15 @@ class Preferences(QWidget):
         previous = self.current
         self.current = result
         generation = result["current"]
-        if self.loaded != generation:
+        snapshot = (generation, result.get("pendingGeneration"))
+        if self.loaded != snapshot:
             preserve = set()
             if previous and self.applied_section:
                 preserve = {key for key in self.fields.keys() - set(self.applied_section)
-                            if self.field_value(key) != previous["settings"].get(key, self.field_value(key))}
+                            if self.field_value(key) != self.editable_settings(previous).get(key, self.field_value(key))}
             self.fill(self.fields.keys() - preserve)
             self.applied_section = None
-            self.loaded = generation
+            self.loaded = snapshot
         elif result["status"]["stage"] == "error":
             self.applied_section = None
         version = result.get("releaseVersion")
@@ -356,10 +357,15 @@ class Preferences(QWidget):
             return widget.currentText()
         return widget.text()
 
+    def editable_settings(self, status):
+        if status["pending"]:
+            return status["defaults"] | (status["pendingSettings"] or {}) | status["pendingEffectiveSettings"]
+        return status["settings"]
+
     def fill(self, keys=None):
         if not self.current:
             return
-        for key, value in self.current["settings"].items():
+        for key, value in self.editable_settings(self.current).items():
             if key not in self.fields or (keys is not None and key not in keys):
                 continue
             widget = self.fields[key]
@@ -375,11 +381,14 @@ class Preferences(QWidget):
     def controls(self):
         available = bool(self.current) and not self.waiting
         pending = bool(self.current and self.current["pending"])
-        busy = bool(self.current and self.current["status"]["stage"] in BUSY and not pending)
-        enabled = available and not busy and not pending
+        busy = bool(self.current and self.current["status"]["stage"] in BUSY)
+        editable = available and not busy
+        enabled = editable and not pending
         for widget in self.fields.values():
-            widget.setEnabled(enabled)
-        for widget in (self.apply_button, self.undo, self.reset, self.generation):
+            widget.setEnabled(editable)
+        self.apply_button.setEnabled(editable)
+        self.undo.setEnabled(editable)
+        for widget in (self.reset, self.generation):
             widget.setEnabled(enabled)
         self.rollback.setEnabled(bool(enabled and self.generation.currentData() not in (None, self.current["current"])))
         selectable = bool(enabled and self.current.get("osUpdateChannel") in ("stable", "beta"))
@@ -390,7 +399,7 @@ class Preferences(QWidget):
         self.cancel.setEnabled(available and pending and not busy)
         self.restart_button.setVisible(pending)
         self.restart_button.setEnabled(available and pending and not busy)
-        editing = not pending and bool(self.section_fields())
+        editing = bool(self.section_fields())
         self.undo.setVisible(editing)
         self.apply_button.setVisible(editing)
         self.progress.setVisible(self.waiting or busy)
@@ -398,7 +407,7 @@ class Preferences(QWidget):
     def section_changes(self, keys):
         if not self.current:
             return {}
-        original = self.current["settings"]
+        original = self.editable_settings(self.current)
         return {key: self.field_value(key) for key in keys
                 if key in original and self.field_value(key) != original[key]}
 
@@ -408,7 +417,7 @@ class Preferences(QWidget):
         if not values:
             return False
         try:
-            validate(self.current["preferences"] | values)
+            validate((self.current.get("pendingSettings") or self.current["preferences"]) | values)
             self.applied_section = keys
             self.change("patch", values)
         except ValueError as exc:
