@@ -6,6 +6,7 @@
     ./modules/graphics.nix
     ./modules/gaming.nix
     ./modules/desktop.nix
+    ./modules/fastfetch.nix
     ./modules/networking.nix
     ./modules/audio.nix
     ./modules/updates.nix
