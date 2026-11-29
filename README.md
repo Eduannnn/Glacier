@@ -12,10 +12,21 @@ The installer bundles the base Mesa and NVIDIA open-driver system closures. Firs
 
 ## Release versions
 
-Glacier's signed OTA releases use [Semantic Versioning](https://semver.org/), starting with
-`0.1.0-beta.1` on Glacier Beta. Glacier Settings and `glss status` show the Glacier
-release version. NixOS generation numbers identify boot entries for recovery. Changing
-a preference can create another generation of the same Glacier release.
+Glacier uses [Semantic Versioning](https://semver.org/). Git tags have a leading
+`v`. Glacier Settings and `glss status` display the release version.
+
+| Change | Version rule |
+| --- | --- |
+| Bug fix, security fix, or packaging correction | Increment PATCH, for example `0.1.0 → 0.1.1`. |
+| Backward-compatible feature | Increment MINOR and reset PATCH, for example `0.1.1 → 0.2.0`. |
+| Breaking compatibility change | Before 1.0, increment MINOR and document the break. From 1.0 onward, increment MAJOR and reset MINOR and PATCH. |
+| Beta build | Append `-beta.N` to the target release. Increment N for each signed Beta and start at 1 when the target version changes. |
+| Stable release | Publish the approved, tested source under the target version without the Beta suffix. For example, `0.1.0-beta.14 → 0.1.0`. |
+
+Keep each published tag immutable. The signed OTA sequence orders updates independently
+of the version label. A Stable release needs a newer signed source sequence than the
+Beta it replaces. NixOS generation numbers identify local boot entries for rollback.
+Several generations can run the same Glacier release.
 
 ## Repository layout
 
