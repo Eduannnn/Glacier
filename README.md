@@ -1,6 +1,6 @@
 # Glacier
 
-An x86-64 UEFI installer and NixOS 26.05 system that starts Valve's Steam Gamepad UI in a standalone Gamescope session. KDE Plasma provides Desktop Mode. System Preferences prepares native NixOS system generations, and the Linux account password authorises privileged changes.
+An x86-64 UEFI installer and NixOS 26.05 system that starts Valve's Steam Gamepad UI in a standalone Gamescope session. KDE Plasma provides Desktop Mode. Glacier Settings prepares native NixOS system generations, and the Linux account password authorises privileged changes.
 
 - [Build and verify the ISO](docs/build.md)
 - [Install and use the system](docs/install.md)
@@ -13,7 +13,7 @@ The installer bundles the base Mesa and NVIDIA open-driver system closures. Firs
 ## Release versions
 
 Glacier's signed OTA releases use [Semantic Versioning](https://semver.org/), starting with
-`0.1.0-beta.1` on Glacier Beta. System Preferences and `glss status` show the Glacier
+`0.1.0-beta.1` on Glacier Beta. Glacier Settings and `glss status` show the Glacier
 release version. NixOS generation numbers identify boot entries for recovery. Changing
 a preference can create another generation of the same Glacier release.
 

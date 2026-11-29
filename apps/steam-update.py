@@ -77,7 +77,7 @@ def main(arguments):
                     print(f"{percentage}%", flush=True)
                     progress = percentage
             time.sleep(1)
-        raise ValueError("The update request timed out. Check System Preferences for its current status.")
+        raise ValueError("The update request timed out. Check Glacier Settings for its current status.")
     except (OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 1

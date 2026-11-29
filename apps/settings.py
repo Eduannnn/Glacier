@@ -7,7 +7,7 @@ from PyQt6.QtCore import QObject, QSignalBlocker, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
     QFrame, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton,
-    QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from appearance import apply_appearance, window_layout
@@ -32,7 +32,7 @@ def button(title, callback, parent):
 class Preferences(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Glacier System Preferences")
+        self.setWindowTitle("Glacier Settings")
         self.resize(880, 600)
         self.setMinimumSize(620, 440)
         self.executor = ThreadPoolExecutor(max_workers=2)
@@ -73,11 +73,12 @@ class Preferences(QWidget):
         main.addWidget(self.pages, 1)
 
         groups = {
-            "System": ("hostname", "timezone", "locale", "keyboard", "bluetooth", "ssh"),
+            "System": ("hostname", "timezone", "locale", "keyboard", "bluetooth", "ssh", "swapGiB"),
             "Gaming and display": ("autoLogin", "defaultSession", "graphicsDriver", "adaptiveSync"),
             "Apps and services": ("decky", "sunshine", "lutris", "vlc", "automaticUpdates"),
         }
         labels = {
+            "swapGiB": "Swap size",
             "hostname": "Hostname", "timezone": "Time zone", "locale": "Language",
             "keyboard": "Keyboard layout", "bluetooth": "Bluetooth service",
             "decky": "Decky Loader", "ssh": "SSH server",
@@ -209,6 +210,12 @@ class Preferences(QWidget):
         field = FIELDS[key]
         if field.get("type") == "boolean":
             control = QCheckBox()
+        elif field.get("type") == "integer":
+            control = QSpinBox()
+            control.setRange(field["minimum"], field["maximum"])
+            control.setSuffix(" GiB")
+            control.setSpecialValueText("Disabled")
+            control.setToolTip("Takes effect after restarting Glacier.")
         elif key == "timezone" or "enum" in field:
             control = QComboBox()
             control.setEditable(key == "timezone")
@@ -343,6 +350,8 @@ class Preferences(QWidget):
         widget = self.fields[key]
         if isinstance(widget, QCheckBox):
             return widget.isChecked()
+        if isinstance(widget, QSpinBox):
+            return widget.value()
         if isinstance(widget, QComboBox):
             return widget.currentText()
         return widget.text()
@@ -356,6 +365,8 @@ class Preferences(QWidget):
             widget = self.fields[key]
             if isinstance(widget, QCheckBox):
                 widget.setChecked(value)
+            elif isinstance(widget, QSpinBox):
+                widget.setValue(value)
             elif isinstance(widget, QComboBox):
                 widget.setCurrentText(value)
             else:

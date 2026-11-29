@@ -8,7 +8,7 @@ from zoneinfo import available_timezones
 from PyQt6.QtCore import QProcess, Qt
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFormLayout, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget,
+    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from appearance import apply_appearance
@@ -55,6 +55,12 @@ class Installer(QWidget):
         self.autologin.setChecked(True)
         self.decky = QCheckBox("Install Decky Loader for Steam plugins")
         self.decky.setToolTip("Requires internet access. Only install plugins you trust.")
+        self.swap_size = QSpinBox()
+        swap = FIELDS["swapGiB"]
+        self.swap_size.setRange(swap["minimum"], swap["maximum"])
+        self.swap_size.setValue(swap["default"])
+        self.swap_size.setSuffix(" GiB")
+        self.swap_size.setSpecialValueText("Disabled")
         self.confirm = QLineEdit()
         self.wipe = QLabel()
         self.wipe.setWordWrap(True)
@@ -65,7 +71,7 @@ class Installer(QWidget):
             ("Linux password", self.password), ("Repeat password", self.password_again),
             ("Hostname", self.host), ("Time zone", self.timezone), ("Keyboard layout", self.keyboard),
             ("Language", self.locale), ("Graphics profile", self.graphics), ("Detected", self.detected),
-            ("Startup", self.autologin), ("Optional software", self.decky), ("", self.wipe), ("Confirm disk erase", self.confirm),
+            ("Startup", self.autologin), ("Optional software", self.decky), ("Swap size", self.swap_size), ("", self.wipe), ("Confirm disk erase", self.confirm),
         ]:
             form.addRow(label, field)
         self.start = QPushButton("Erase selected disk and install")
@@ -146,6 +152,7 @@ class Installer(QWidget):
                 "hostname": self.host.text(), "timezone": self.timezone.currentText(),
                 "keyboard": self.keyboard.currentText(), "locale": self.locale.currentText(),
                 "autoLogin": self.autologin.isChecked(), "decky": self.decky.isChecked(),
+                "swapGiB": self.swap_size.value(),
             })
         except ValueError as exc:
             QMessageBox.warning(self, "Check preferences", str(exc))

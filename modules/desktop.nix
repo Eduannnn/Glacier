@@ -37,7 +37,7 @@ let
     JS
     mkdir -p "$out/share/icons/hicolor/scalable/apps"
     cp ${./glacier-icon.svg} "$out/share/icons/hicolor/scalable/apps/glacier-launcher.svg"
-    sed 's/viewBox="0 0 165 140"/viewBox="-35 -47.5 235 235"/' ${./glacier-icon.svg} > "$out/share/icons/hicolor/scalable/apps/glacier-kickoff.svg"
+    sed 's/viewBox="0 0 165 140"/viewBox="-24 -36.5 213 213"/' ${./glacier-icon.svg} > "$out/share/icons/hicolor/scalable/apps/glacier-kickoff.svg"
     substituteInPlace "$theme/contents/defaults" --replace-fail 'Image=Next' 'Image=Glacier'
     printf '%s\n' '{"KPackageStructure":"Plasma/LookAndFeel","KPlugin":{"Id":"org.glacier.desktop","Name":"Glacier"}}' > "$theme/metadata.json"
   '';

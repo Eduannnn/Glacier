@@ -61,7 +61,7 @@ let
   };
   shortcut = pkgs.makeDesktopItem {
     name = "system-preferences";
-    desktopName = "System Preferences";
+    desktopName = "Glacier Settings";
     comment = "NixOS updates, startup preferences and recovery";
     exec = lib.getExe gui;
     icon = "glacier-launcher";
@@ -116,7 +116,7 @@ in {
   '';
 
   systemd.sockets.nixos-user-settings = {
-    description = "Restricted socket for NixOS System Preferences";
+    description = "Restricted socket for NixOS Glacier Settings";
     wantedBy = [ "sockets.target" ];
     socketConfig = {
       ListenStream = "/run/nixos-user-settings/backend.sock";

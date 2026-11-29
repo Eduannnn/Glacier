@@ -30,7 +30,7 @@ On macOS, use `shasum -a 256 -c SHA256SUMS`. Nix uses its official cache by defa
 
 ## Maintainer release channel
 
-For a local deployment, a maintainer can put a tested same-series lock at `/etc/nixos/releases/flake.lock`, owned by root. Once staged, **System Preferences → Updates and Recovery** offers it to the user. With automatic updates enabled, the scheduled task skips the update while Steam or Gamescope is running.
+For a local deployment, a maintainer can put a tested same-series lock at `/etc/nixos/releases/flake.lock`, owned by root. Once staged, **Glacier Settings → Updates and Recovery** offers it to the user. With automatic updates enabled, the scheduled task skips the update while Steam or Gamescope is running.
 
 An optional signed HTTPS channel lets the user check for new tested locks from the app. Provision root-owned `/etc/nixos/releases/channel.json` with `{"baseUrl":"https://updates.glacieros.org/stable/"}` and put the release signing public key in PEM format at `/etc/nixos/releases/public.pem`. Keep the Ed25519 private key on your release-signing host. Generate the raw detached signature, then publish it alongside the exact tested `flake.lock` at that base URL.
 
@@ -41,6 +41,6 @@ openssl pkeyutl -sign -rawin -inkey /secure/release-private.pem \
 
 The backend verifies the signatures before saving a release. A signed manifest can also specify the SHA-256 and sequence of a `source.json` bundle containing Glacier's configuration, modules and apps. A newer source sequence can be installed with the same nixpkgs pin. Site-specific modules belong in `/etc/nixos/site/default.nix` and can import additional files in that directory. The updater carries the site directory and installation choices into each generation. The generation records its own Glacier source for future builds and rollback. Changing the NixOS series and distributing an ISO remain separate release work.
 
-In Steam Gaming Mode, **Settings → System → Check for Updates** uses the same signed channel as System Preferences. **Apply** prepares a system generation for the next restart. These Steam actions are available to an active local administrator account. For a private HTTPS server, configure its CA certificate through `security.pki.certificateFiles` on each client.
+In Steam Gaming Mode, **Settings → System → Check for Updates** uses the same signed channel as Glacier Settings. **Apply** prepares a system generation for the next restart. These Steam actions are available to an active local administrator account. For a private HTTPS server, configure its CA certificate through `security.pki.certificateFiles` on each client.
 
 To track the newest stable kernel offered by the pinned nixpkgs revision, set `boot.kernelPackages = pkgs.linuxPackages_latest;` in the machine's NixOS configuration. When an approved OTA release advances the pin, the candidate generation uses the kernel and matching driver packages from the new pin. Test graphics and suspend before promoting a release for this configuration.

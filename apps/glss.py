@@ -88,6 +88,8 @@ def parse_changes(values):
             if value.lower() not in ("true", "false", "on", "off"):
                 raise ValueError(f"Use on or off for {name}.")
             value = value.lower() in ("true", "on")
+        if FIELDS[key].get("type") == "integer":
+            value = int(value)
         changes[key] = value
     return {key: value for key, value in validate(changes).items() if key != "schemaVersion"}
 

@@ -40,6 +40,10 @@ def validate(settings):
             raise ValueError(f"Unsupported value for {key}.")
         if rule.get("type") == "boolean" and type(value) is not bool:
             raise ValueError(f"{key} must be true or false.")
+        if rule.get("type") == "integer" and (
+            type(value) is not int or not rule["minimum"] <= value <= rule["maximum"]
+        ):
+            raise ValueError(f"{key} must be a whole number from {rule['minimum']} to {rule['maximum']}.")
         if "pattern" in rule and (
             not isinstance(value, str) or not re.fullmatch(rule["pattern"], value)
         ):

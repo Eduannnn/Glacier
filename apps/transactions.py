@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from preferences import decode, validate
+from preferences import FIELDS, decode, validate
 from release_source import SOURCE_LIMIT, decode_source, release_version, write_source
 
 ROOT = Path("/var/lib/user-settings")
@@ -179,6 +179,7 @@ class Store:
         defaults = {
             "hostname": "nixos", "timezone": "Etc/UTC", "locale": "en_US.UTF-8", "keyboard": "us",
             "bluetooth": True, "sunshine": False, "automaticUpdates": False, "autoLogin": True,
+            "swapGiB": FIELDS["swapGiB"]["default"],
             "decky": False, "ssh": False, "lutris": False, "vlc": False,
             "defaultSession": "gaming", "graphicsDriver": "auto", "adaptiveSync": False,
         }

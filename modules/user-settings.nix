@@ -9,6 +9,7 @@ let
     let field = schema.properties.${key}; in
     if field ? const then value == field.const
     else if field ? enum then builtins.elem value field.enum
+    else if field.type == "integer" then builtins.isInt value && value >= field.minimum && value <= field.maximum
     else if field.type == "boolean" then builtins.isBool value
     else builtins.isString value && builtins.match field.pattern value != null;
   cfg = config.systemPreferences;
@@ -21,6 +22,7 @@ let
     ssh = false;
     lutris = false;
     vlc = false;
+    swapGiB = schema.properties.swapGiB.default;
     automaticUpdates = false;
     defaultSession = "gaming";
     graphicsDriver = "auto";
@@ -67,6 +69,11 @@ in {
     i18n.defaultLocale = lib.mkDefault (val "locale");
     console.keyMap = lib.mkDefault (val "keyboard");
     services.xserver.xkb.layout = lib.mkDefault (val "keyboard");
+    swapDevices = lib.optional (val "swapGiB" > 0) {
+      device = "/var/lib/glacier-swapfile";
+      size = val "swapGiB" * 1024;
+      options = [ "nofail" ];
+    };
     hardware.bluetooth.enable = lib.mkDefault (val "bluetooth");
     hardware.bluetooth.powerOnBoot = lib.mkDefault true;
   };

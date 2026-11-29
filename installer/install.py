@@ -103,7 +103,8 @@ def install(request):
     if not isinstance(password, str) or not 8 <= len(password) <= 256 or "\n" in password or "\x00" in password:
         raise ValueError("Use a password of 8 to 256 characters.")
     settings = validate({key: request[key] for key in ("hostname", "timezone", "locale", "keyboard", "autoLogin")}
-                        | {"decky": request.get("decky", False)})
+                        | {"decky": request.get("decky", False),
+                           "swapGiB": request.get("swapGiB", FIELDS["swapGiB"]["default"])})
     graphics = request["graphics"]
     if graphics == "auto":
         graphics = detect_graphics()
@@ -153,9 +154,15 @@ def write_system(target, root, username, hashed, settings, graphics):
                     os.chmod(path, 0o644)
         installation = dict(settings)
         installation.pop("schemaVersion")
+        optional = {}
         if installation.pop("decky", False):
+            optional["decky"] = True
+        swap = installation.pop("swapGiB", FIELDS["swapGiB"]["default"])
+        if swap != FIELDS["swapGiB"]["default"]:
+            optional["swapGiB"] = swap
+        if optional:
             (config / "candidate-settings.json").write_text(
-                json.dumps(validate({"decky": True})) + "\n"
+                json.dumps(validate(optional)) + "\n"
             )
         installation.update(
             username=username, graphics=graphics,

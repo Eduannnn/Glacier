@@ -18,7 +18,7 @@ def main():
         title = f"Glacier {version} is available" if version else "Glacier update available"
         subprocess.run(
             ["notify-send", "--app-name=Glacier", "--icon=glacier-launcher",
-             title, "Open System Preferences → Updates and recovery to prepare it."],
+             title, "Open Glacier Settings → Updates and recovery to prepare it."],
             check=True, timeout=8,
         )
         pending = marker.with_suffix(".tmp")

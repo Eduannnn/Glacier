@@ -49,6 +49,12 @@ let
     categories = [ "Game" ];
   };
 in {
+  # Favor I/O latency during concurrent reads and writes, when the kernel offers Kyber.
+  boot.kernelModules = [ "kyber-iosched" ];
+  services.udev.extraRules = ''
+    ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*|nvme*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}=="*kyber*", ATTR{queue/scheduler}="kyber"
+  '';
+
   programs.steam = {
     enable = true;
     gamescopeSession = {
