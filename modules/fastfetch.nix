@@ -1,14 +1,10 @@
 { lib, pkgs, ... }:
 let
-  logo = pkgs.runCommand "glacier-fastfetch-logo.png" { } ''
-    base64 --decode ${./glacier-fastfetch.png.b64} > "$out"
-  '';
   fastfetch = pkgs.writeShellApplication {
     name = "fastfetch";
     text = ''
-      if [[ -t 1 && "''${TERM:-dumb}" != dumb && "''${TERM:-}" != linux ]]; then
-        exec ${lib.getExe pkgs.fastfetch} --logo-type iterm --logo ${logo} \
-          --logo-width 28 --logo-height 12 "$@"
+      if [[ -t 1 && "''${TERM:-dumb}" != dumb ]]; then
+        exec ${lib.getExe pkgs.fastfetch} --logo-type file-raw --logo ${./glacier-fastfetch.ansi} "$@"
       fi
       exec ${lib.getExe pkgs.fastfetch} --logo-type none "$@"
     '';
