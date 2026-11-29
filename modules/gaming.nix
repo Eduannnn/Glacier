@@ -26,6 +26,15 @@ let
       printf "%s\n" "$destination"
     '';
   };
+  startupMovie = pkgs.runCommand "glacier-steam-startup" {
+    nativeBuildInputs = [ pkgs.librsvg pkgs.ffmpeg-headless ];
+  } ''
+    mkdir -p "$out/share/glacier"
+    rsvg-convert --keep-aspect-ratio --width 220 --height 220 ${./glacier-icon.svg} -o logo.png
+    ffmpeg -v error -f lavfi -i 'color=c=0x0b151f:s=1280x720:r=30' -loop 1 -i logo.png \
+      -filter_complex '[0:v][1:v]overlay=(W-w)/2:(H-h)/2,fade=in:0:12,fade=out:48:12' \
+      -t 2 -an -c:v libvpx-vp9 -pix_fmt yuv420p "$out/share/glacier/glacier-startup.webm"
+  '';
   dispatcher = pkgs.writeShellApplication {
     name = "graphical-session";
     runtimeInputs = with pkgs; [ coreutils systemd procps ];
@@ -85,5 +94,5 @@ in {
     defaultSession = "graphical-session";
     sessionPackages = [ session ];
   };
-  environment.systemPackages = [ selector shortcut restoreShortcut pkgs.mangohud ];
+  environment.systemPackages = [ selector shortcut restoreShortcut startupMovie pkgs.mangohud ];
 }

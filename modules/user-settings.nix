@@ -67,7 +67,7 @@ in {
     networking.hostName = lib.mkDefault (val "hostname");
     time.timeZone = lib.mkDefault (val "timezone");
     i18n.defaultLocale = lib.mkDefault (val "locale");
-    console.keyMap = lib.mkDefault (val "keyboard");
+    console.useXkbConfig = true;
     services.xserver.xkb.layout = lib.mkDefault (val "keyboard");
     swapDevices = lib.optional (val "swapGiB" > 0) {
       device = "/var/lib/glacier-swapfile";

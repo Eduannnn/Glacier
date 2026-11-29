@@ -19,6 +19,12 @@ fi
 
 if [[ "$mode" == gaming ]]; then
     export XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_DESKTOP=gamescope
+    if [[ -d "$HOME/.steam/root/config" ]]; then
+        movies="$HOME/.steam/root/config/uioverrides/movies"
+        if mkdir -p -- "$movies" && [[ ! -e "$movies/glacier-startup.webm" && ! -L "$movies/glacier-startup.webm" ]]; then
+            ln -s -T -- /run/current-system/sw/share/glacier/glacier-startup.webm "$movies/glacier-startup.webm" || true
+        fi
+    fi
     systemd-cat --identifier=steam-gaming-mode steam-gamescope || true
     if [[ -r "$state/request" ]]; then
         exit 0

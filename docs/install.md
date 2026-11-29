@@ -20,3 +20,5 @@ Use **Glacier Settings** for the hostname, time zone, language, keyboard, the Bl
 Sunshine is optional. When enabled it starts with the Plasma graphical session. Open **Sunshine Setup** locally, create Sunshine credentials before pairing a client, and use a private IPv4 network. The web administration port is kept local and UPnP is disabled. See the capture and graphics limitations before using it. [Sunshine configuration](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html)
 
 Glacier enables a 4 GiB swap file by default. Choose a different size in the installer or in **Glacier Settings → System**. Set the size to **Disabled** to turn it off. Changes after installation take effect on restart.
+
+Glacier includes a short startup movie for Steam Game Mode. Choose **glacier-startup** under **Steam → Settings → Customization** if you want to use it. Plymouth shows the separate system boot splash.
