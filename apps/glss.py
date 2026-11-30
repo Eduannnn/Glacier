@@ -2,8 +2,11 @@
 import argparse
 import os
 import select
+import signal
 import subprocess
 import sys
+import termios
+import tty
 from contextlib import contextmanager
 
 from client import available_update, request, restart
@@ -62,6 +65,52 @@ def mutate(operation, payload=None):
         request(operation, payload, timeout=125)
     print("Request accepted. The settings service will finish it in the background.")
     print("Run glss status to check progress.")
+
+
+def close_terminal():
+    service = os.environ.get("KONSOLE_DBUS_SERVICE")
+    session = os.environ.get("KONSOLE_DBUS_SESSION")
+    if not service or not session:
+        return False
+    result = subprocess.run(
+        ["busctl", "--user", "get-property", service, session, "org.kde.konsole.Session", "processId"],
+        capture_output=True, text=True, timeout=5,
+    )
+    kind, _, value = result.stdout.strip().partition(" ")
+    if result.returncode or kind != "i" or not value.isdecimal():
+        return False
+    pid = int(value)
+    if pid <= 1 or pid != os.getsid(0):
+        return False
+    os.kill(pid, signal.SIGHUP)
+    return True
+
+
+def update_done():
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return
+    fd = sys.stdin.fileno()
+    previous = termios.tcgetattr(fd)
+    print("[R] Reboot   [S] Return to shell   [E] Close terminal", flush=True)
+    try:
+        tty.setcbreak(fd)
+        while True:
+            key = os.read(fd, 1).lower()
+            if key in (b"r", b"s", b"e", b""):
+                break
+    except KeyboardInterrupt:
+        return
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, previous)
+    if key == b"r":
+        run("reboot")
+    elif key == b"e":
+        try:
+            if close_terminal():
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+        print("This terminal could not be closed automatically. Type exit to close it.")
 
 
 def pick(choices, prompt, *, preview=False):
@@ -144,6 +193,8 @@ def run(action, target=None):
             restart()
     elif action in ("check", "update"):
         subprocess.run(["/run/wrappers/bin/pkexec", "glacier-terminal-update", action], check=True)
+        if action == "update":
+            update_done()
     elif action == "pending":
         print_pending(request("status"))
     elif action == "channel":
