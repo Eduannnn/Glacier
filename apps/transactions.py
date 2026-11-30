@@ -257,11 +257,24 @@ class Store:
             curl = ("curl", "--disable", "--proto", "=https", "--silent", "--show-error",
                     "--max-time", "30", "--max-filesize", "65536")
             status = self.run(*curl, "--write-out", "%{http_code}", "--output",
-                              str(path / "flake.lock"), f"{url}/flake.lock", capture=True)
+                              str(path / "flake.lock"), "--suppress-connect-headers",
+                              "--dump-header", str(path / "headers"), f"{url}/flake.lock", capture=True)
             if status == "404":
                 return
             if status != "200":
                 raise ValueError(f"The release server returned HTTP {status}.")
+            # New servers provide an origin-relative immutable location. Restrict it
+            # to this channel, and retain the original workflow on legacy servers.
+            expected = re.escape(base.path.rstrip("/")) + r"/releases/([a-f0-9]{64})/flake\.lock"
+            locations = [
+                value.strip().decode("latin-1")
+                for line in (path / "headers").read_bytes().splitlines()
+                for name, sep, value in [line.partition(b":")]
+                if sep and name.lower() == b"content-location"
+            ]
+            pinned = re.fullmatch(expected, locations[0]) if len(locations) == 1 else None
+            if pinned:
+                url = base._replace(path=locations[0].removesuffix("/flake.lock")).geturl()
             self.run(*curl, "--fail", "--output", str(path / "flake.lock.sig"),
                      f"{url}/flake.lock.sig")
             self.run(
@@ -272,12 +285,14 @@ class Store:
             lock_revision(new)
             manifest_status = self.run(*curl, "--write-out", "%{http_code}", "--output",
                                        str(path / "release.json"), f"{url}/release.json", capture=True)
-            if manifest_status not in ("200", "404"):
+            if manifest_status not in ("200", "404") or (pinned and manifest_status != "200"):
                 raise ValueError(f"The release manifest returned HTTP {manifest_status}.")
             if manifest_status == "200":
                 self.run(*curl, "--fail", "--output", str(path / "release.json.sig"), f"{url}/release.json.sig")
                 self.run("openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(self.channel_key),
                          "-rawin", "-in", str(path / "release.json"), "-sigfile", str(path / "release.json.sig"))
+                if pinned and hashlib.sha256((path / "release.json").read_bytes()).hexdigest() != pinned[1]:
+                    raise ValueError("The signed manifest does not match the selected release.")
                 manifest = read_json(path / "release.json")
                 if manifest.get("lockSha256") != hashlib.sha256((path / "flake.lock").read_bytes()).hexdigest():
                     raise ValueError("The signed manifest and lockfile do not match.")

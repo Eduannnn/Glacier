@@ -429,6 +429,56 @@ class TransactionTests(unittest.TestCase):
         self.assertIsNone(self.store.view()["update"])
         self.assertEqual(self.store.view()["status"]["stage"], "idle")
 
+    def test_https_check_pins_all_files_to_the_selected_release(self):
+        self.store.channel_config.parent.mkdir()
+        base = "https://updates.glacieros.org/beta"
+        atomic_json(self.store.channel_config, {"baseUrl": f"{base}/"})
+        lock = json.dumps(self.store.fake_lock).encode()
+        source = json.dumps({name: "{}" for name in
+                             ("flake.nix", "configuration.nix", "hardware-configuration.nix")}).encode()
+        manifest = json.dumps({"version": "v0.1.0-beta.15", "sourceSequence": 15,
+                               "lockSha256": hashlib.sha256(lock).hexdigest(),
+                               "sourceSha256": hashlib.sha256(source).hexdigest()}).encode()
+        digest = hashlib.sha256(manifest).hexdigest()
+        immutable = f"{base}/releases/{digest}"
+        location = f"/beta/releases/{digest}/flake.lock"
+        for header, root, mixed in ((location, immutable, False), (None, base, False),
+                                    (f"/stable/releases/{digest}/flake.lock", base, False),
+                                    (location, immutable, True)):
+            with self.subTest(header=header, mixed=mixed):
+                urls = []
+                self.store.downloaded_source.unlink(missing_ok=True)
+                self.store.downloaded_lock.unlink(missing_ok=True)
+
+                def request(*args, **kwargs):
+                    if args[0] == "openssl":
+                        return
+                    urls.append(args[-1])
+                    output = Path(args[args.index("--output") + 1])
+                    if len(urls) == 1:
+                        headers = Path(args[args.index("--dump-header") + 1])
+                        headers.write_text(f"Content-Location: {header}\n" if header else "")
+                        output.write_bytes(lock)
+                        return "200"
+                    if output.name == "release.json":
+                        output.write_bytes(manifest.replace(b"beta.15", b"beta.16") if mixed else manifest)
+                        return "200"
+                    output.write_bytes(source if output.name == "source.json" else b"fixture signature")
+
+                with patch.object(self.store, "run", side_effect=request):
+                    if mixed:
+                        with self.assertRaisesRegex(ValueError, "does not match the selected release"):
+                            self.store.check_release(quiet=True)
+                    else:
+                        self.store.check_release(quiet=True)
+
+                expected = ["flake.lock.sig", "release.json", "release.json.sig"]
+                if not mixed:
+                    expected.append("source.json")
+                self.assertEqual(urls, [f"{base}/flake.lock", *(f"{root}/{name}" for name in expected)])
+                self.assertEqual(self.store.downloaded_source.is_file(), not mixed)
+                self.assertEqual(self.store.downloaded_lock.is_file(), not mixed)
+
     def test_switching_from_beta_cannot_offer_its_cached_update_on_stable(self):
         self.store.channel_config.parent.mkdir()
         atomic_json(self.store.channel_config, {"baseUrl": "https://updates.glacieros.org/stable/"})
