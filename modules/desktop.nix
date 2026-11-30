@@ -89,6 +89,27 @@ in {
       ExecStart = "${config.services.flatpak.package}/bin/flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo";
     };
   };
+  systemd.services.glacier-protonup-qt = {
+    description = "Preinstall ProtonUp-Qt from Flathub";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "glacier-flathub.service" ];
+    after = [ "glacier-flathub.service" ];
+    startLimitIntervalSec = 0;
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      Restart = "on-failure";
+      RestartSec = "60s";
+      TimeoutStartSec = "15min";
+    };
+    script = ''
+      flatpak=${config.services.flatpak.package}/bin/flatpak
+      if "$flatpak" info --system net.davidotek.pupgui2 >/dev/null 2>&1; then
+        exit 0
+      fi
+      exec "$flatpak" install --system --noninteractive flathub net.davidotek.pupgui2
+    '';
+  };
   programs.kde-pim.enable = false;
   environment.plasma6.excludePackages = with pkgs.kdePackages; [
     elisa
