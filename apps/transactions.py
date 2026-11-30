@@ -101,7 +101,8 @@ def checked_system(path):
 
 
 class Store:
-    def __init__(self, root=ROOT, core=CORE, profile=PROFILE, booted=BOOTED, boot_id=BOOT_ID, current=None):
+    def __init__(self, root=ROOT, core=CORE, profile=PROFILE, booted=BOOTED, boot_id=BOOT_ID, current=None, *, foreground=False):
+        self.foreground = foreground
         self.root, self.core, self.profile, self.booted, self.boot_id = root, core, profile, booted, boot_id
         self.current = current if current is not None else (CURRENT if booted == BOOTED else booted)
         self.root.mkdir(mode=0o700, exist_ok=True)
@@ -132,6 +133,8 @@ class Store:
 
     def status(self, stage, message):
         atomic_json(self.status_file, {"stage": stage, "message": message})
+        if self.foreground:
+            print(message, flush=True)
 
     def boot_session(self):
         return self.boot_id.read_text().strip()
@@ -714,6 +717,8 @@ class Store:
                     if subprocess.run(["pgrep", "-x", "steam|gamescope(-wl)?"], stdout=subprocess.DEVNULL).returncode == 0:
                         return
                     self.check_release()
+                elif self.foreground:
+                    self.check_release()
                 latest = self.latest_release()
                 source_update = self.offered_source(active, released_source)
                 if source_update:
@@ -809,7 +814,9 @@ class Store:
                 version = release_version(released_source) if source_changed else None
                 ready = f"Glacier {version}" if version else f"Generation {number}"
                 self.status("scheduled", f"{ready} is ready. Restart when convenient.")
-            except Exception:
+            except (Exception, KeyboardInterrupt) as error:
+                if isinstance(error, KeyboardInterrupt) and not self.foreground:
+                    raise
                 if previous:
                     if "previous" in journal:
                         self.restore_staged(journal)

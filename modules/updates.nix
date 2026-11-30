@@ -8,6 +8,14 @@ let
     files = [ ../apps/transactions.py ../apps/release_source.py ];
     tools = with pkgs; [ coreutils curl nix openssl polkit procps systemd ];
   };
+  terminalUpdater = pkgs.writeShellScript "glacier-terminal-update" ''
+    [ "$#" -eq 1 ] || exit 2
+    case "$1" in
+      check) exec ${lib.getExe backend} check-update --foreground ;;
+      update) exec ${lib.getExe backend} update --foreground ;;
+      *) exit 2 ;;
+    esac
+  '';
   steamUpdater = import ../apps/package.nix {
     inherit pkgs;
     name = "steamos-update";
@@ -35,9 +43,11 @@ let
     name = "glss";
     entry = ../apps/glss.py;
     files = [ ../apps/client.py ];
-    tools = with pkgs; [ fzf polkit power-profiles-daemon systemd xdg-utils ];
+    tools = with pkgs; [ coreutils fzf polkit power-profiles-daemon systemd xdg-utils ];
   }).overrideAttrs {
     postInstall = ''
+      substituteInPlace "$out/libexec/main.py" \
+        --replace-fail '"glacier-terminal-update"' '"${terminalUpdater}"'
       ln -s glss "$out/bin/glacier"
       ln -s glss "$out/bin/gclr"
       ln -s glss "$out/bin/gslr"
@@ -80,6 +90,16 @@ let
           <allow_inactive>no</allow_inactive>
           <allow_active>auth_admin</allow_active>
         </defaults>
+      </action>
+      <action id="org.nixos.user-settings.terminal-update">
+        <description>Run a signed Glacier update in a terminal</description>
+        <message>Administrator authentication is required to check or install a Glacier update.</message>
+        <defaults>
+          <allow_any>no</allow_any>
+          <allow_inactive>auth_admin</allow_inactive>
+          <allow_active>auth_admin</allow_active>
+        </defaults>
+        <annotate key="org.freedesktop.policykit.exec.path">${terminalUpdater}</annotate>
       </action>
       <action id="org.nixos.user-settings.steam-update">
         <description>Check or apply a signed system update from Steam</description>

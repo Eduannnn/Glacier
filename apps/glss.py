@@ -21,9 +21,9 @@ ACTIONS = (
     ("restore-gamemode-shortcut", "Restore Gaming Mode shortcut",
      "Put Return to Gaming Mode back on the Plasma desktop", ("restore-gamemode-shortcut",)),
     ("check", "Check for updates", "Check the current signed OTA channel", ("check",)),
-    ("update", "Install an update", "Prepare the available update for the next reboot", ("update",)),
+    ("update", "Install an update", "Check the signed OTA channel and show build progress in this terminal", ("update",)),
     ("channel", "Change update channel", "Choose Glacier Stable or Glacier Beta", ("channel", None)),
-    ("restart", "Restart to apply changes", "Activate the prepared generation", ("restart",)),
+    ("reboot", "Reboot Glacier", "Restart the system and activate any prepared generation", ("reboot",)),
     ("pending", "Pending changes", "Show a staged generation and its preferences", ("pending",)),
     ("rollback", "Rollback a generation", "Choose an earlier generation for the next reboot", ("rollback", None)),
     ("status", "System information", "Show kernel, generation, release and feature status", ("status",)),
@@ -64,11 +64,17 @@ def mutate(operation, payload=None):
     print("Run glss status to check progress.")
 
 
-def pick(choices, prompt):
+def pick(choices, prompt, *, preview=False):
+    options = []
+    if preview:
+        options = ["--no-height", "--layout=default", "--with-nth=1",
+                   "--color=pointer:cyan,hl:cyan,hl+:cyan,prompt:cyan",
+                   "--preview-window=right,50%,border-rounded,wrap",
+                   "--preview=printf '%s\\n\\nglss %s\\n' {2} {3}"]
     result = subprocess.run(
         ["fzf", "--prompt", prompt + "> ", "--height", "70%", "--layout=reverse",
-         "--no-multi", "--delimiter", "\t", "--with-nth", "2.."],
-        input="".join(f"{key}\t{description}\n" for key, description in choices),
+         "--no-multi", "--delimiter", "\t", "--with-nth", "2..", *options],
+        input="".join("\t".join(choice) + "\n" for choice in choices),
         text=True, stdout=subprocess.PIPE,
     )
     if result.returncode in (1, 130):
@@ -133,10 +139,13 @@ def run(action, target=None):
         subprocess.run(["restore-gamemode-shortcut"], check=True)
     elif action == "status":
         show_status(request("status"))
-    elif action == "restart":
-        if not request("status")["pending"]:
-            raise ValueError("There is no prepared change waiting for a restart.")
-        restart()
+    elif action in ("reboot", "restart"):
+        with terminal_auth():
+            restart()
+    elif action in ("check", "update"):
+        subprocess.run(["/run/wrappers/bin/pkexec", "glacier-terminal-update", action], check=True)
+        if action == "update":
+            print("Run glss reboot when you are ready.")
     elif action == "pending":
         print_pending(request("status"))
     elif action == "channel":
@@ -163,20 +172,20 @@ def run(action, target=None):
             raise ValueError("Enable Sunshine and restart before opening its setup page.")
         subprocess.run(["xdg-open", "https://localhost:47990"], check=True)
     else:
-        mutate({"check": "check-update"}.get(action, action))
+        mutate(action)
 
 
 def choose():
     view = request("status")
     commands = {key: args for key, _, _, args in ACTIONS}
-    choices = [(key, f"{title} · {description}") for key, title, description, _ in ACTIONS]
+    choices = [(key, f"{title} · {description}", key) for key, title, description, _ in ACTIONS]
     generations = [g for g in view["generations"] if g["number"] != view["current"]]
     for name, (key, title, description) in FEATURES.items():
         enabled = view["settings"][key]
         action = "disable" if enabled else "enable"
         commands[name] = (action, name)
-        choices.append((name, f"{action.title()} {title} · {description}"))
-    selection = pick(choices, "GLSS (Glacier Linux System Setup)")
+        choices.append((name, f"{action.title()} {title} · {description}", f"{action} {name}"))
+    selection = pick(choices, "GLSS", preview=True)
     if selection is None:
         return
     if selection == "rollback":
@@ -185,7 +194,7 @@ def choose():
         if generation:
             run("rollback", int(generation))
         return
-    if selection == "restart" and pick([("restart", "Restart now after saving your work")],
+    if selection == "reboot" and pick([("reboot", "Restart now after saving your work")],
                                        "Confirm restart") is None:
         return
     if selection == "reset" and pick([("reset", "Restore defaults and keep all personal files")],
@@ -209,6 +218,7 @@ def main(argv=None):
             command.add_argument("target", type=int, nargs="?")
         elif name == "power":
             command.add_argument("target", choices=("balanced", "performance", "power-saver"))
+    commands.add_parser("restart", help="alias for reboot")
     commands.add_parser("cancel", help="discard the staged restart change")
     args = parser.parse_args(argv)
     if args.choose and args.action:

@@ -137,12 +137,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=["serve", "reconcile", "automatic-update", "refresh-release", "status",
                                              "apply", "reset", "update", "check-update", "rollback", "cancel"])
+    parser.add_argument("--foreground", action="store_true")
     parser.add_argument("payload", nargs="?")
     commands = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("This recovery command requires Linux administrator access.")
+    if commands.foreground and (commands.operation not in ("update", "check-update") or commands.payload is not None):
+        parser.error("Foreground mode supports only signed OTA checks and updates.")
     os.umask(0o077)
-    store = Store()
+    store = Store(foreground=commands.foreground)
     if commands.operation == "serve":
         store.recover()
         Server(store).serve_forever()
@@ -157,6 +160,9 @@ def main():
                 store.refresh_release()
             else:
                 store.apply(commands.operation, payload)
+        except KeyboardInterrupt:
+            logging.error("Update interrupted.")
+            return 130
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             logging.error("%s", exc)
             return 1
