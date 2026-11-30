@@ -4,6 +4,7 @@
     ./hardware-configuration.nix
     ./modules/user-settings.nix
     ./modules/graphics.nix
+    ./modules/release.nix
     ./modules/gaming.nix
     ./modules/desktop.nix
     ./modules/fastfetch.nix

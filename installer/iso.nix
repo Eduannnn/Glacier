@@ -1,5 +1,6 @@
 { modulesPath, pkgs, lib, source, nixpkgs, closures, ... }:
 let
+  release = builtins.fromJSON (builtins.readFile ../schema/release.json);
   backend = import ../apps/package.nix {
     inherit pkgs;
     name = "nixos-installation-backend";
@@ -29,9 +30,11 @@ let
   };
 in {
   imports = [
+    ../modules/release.nix
     (modulesPath + "/installer/cd-dvd/installation-cd-graphical-base.nix")
   ];
 
+  image.baseName = lib.mkForce "glacier-${release.version}-x86_64-linux";
   isoImage = {
     edition = "gaming";
     makeBiosBootable = false;
