@@ -144,8 +144,6 @@ def run(action, target=None):
             restart()
     elif action in ("check", "update"):
         subprocess.run(["/run/wrappers/bin/pkexec", "glacier-terminal-update", action], check=True)
-        if action == "update":
-            print("Run glss reboot when you are ready.")
     elif action == "pending":
         print_pending(request("status"))
     elif action == "channel":

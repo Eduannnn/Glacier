@@ -682,6 +682,10 @@ class Store:
                 self.status("idle", "The restart change was cancelled.")
                 return
             previous = read_json(self.journal) if self.journal.exists() else None
+            if (self.foreground and operation in {"check-update", "update"}
+                    and previous and previous["phase"] == "scheduled"):
+                self.status("scheduled", "An update or configuration change is already staged. Run glss reboot to apply it.")
+                return
             if previous:
                 if (operation != "patch" or previous["phase"] != "scheduled"
                         or previous["bootId"] != self.boot_session()
@@ -718,6 +722,8 @@ class Store:
                         return
                     self.check_release()
                 elif self.foreground:
+                    if self.release_channel_url() is None:
+                        raise ValueError("No signed Glacier update channel is configured.")
                     self.check_release()
                 latest = self.latest_release()
                 source_update = self.offered_source(active, released_source)
@@ -728,14 +734,30 @@ class Store:
                 elif latest and release_epoch(latest) > release_epoch(lock):
                     lock = latest
                 else:
+                    if self.foreground:
+                        self.status("idle", "Glacier is up to date.")
+                        return
                     if operation == "automatic-update":
                         self.status("idle", "No newer tested release is available.")
                         return
                     raise ValueError("No newer maintainer-tested release is available.")
                 settings = current
             elif operation == "check-update":
+                if self.foreground and self.release_channel_url() is None:
+                    raise ValueError("No signed Glacier update channel is configured.")
                 self.check_release()
-                self.status("idle", "Finished checking for a tested release.")
+                message = "Finished checking for a tested release."
+                if self.foreground:
+                    offered = self.offered_source(active, released_source)
+                    latest = self.latest_release()
+                    if offered:
+                        version = release_version(offered)
+                        message = f"Glacier {version} is available." if version else "A Glacier update is available."
+                    elif latest and release_epoch(latest) > release_epoch(lock):
+                        message = "A Glacier update is available."
+                    else:
+                        message = "Glacier is up to date."
+                self.status("idle", message)
                 return
             elif operation == "rollback":
                 if type(payload) is not int:
@@ -813,7 +835,8 @@ class Store:
                 atomic_json(self.journal, scheduled)
                 version = release_version(released_source) if source_changed else None
                 ready = f"Glacier {version}" if version else f"Generation {number}"
-                self.status("scheduled", f"{ready} is ready. Restart when convenient.")
+                restart = "Run glss reboot when you are ready." if self.foreground else "Restart when convenient."
+                self.status("scheduled", f"{ready} is ready. {restart}")
             except (Exception, KeyboardInterrupt) as error:
                 if isinstance(error, KeyboardInterrupt) and not self.foreground:
                     raise
