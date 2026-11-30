@@ -422,12 +422,24 @@ class TransactionTests(unittest.TestCase):
     def test_empty_https_channel_reports_no_update(self):
         self.store.channel_config.parent.mkdir()
         atomic_json(self.store.channel_config, {"baseUrl": "https://updates.glacieros.org/stable/"})
-        with patch.object(self.store, "run", return_value="404") as run:
+        atomic_json(self.store.downloaded_lock, self.store.fake_lock)
+        self.store.downloaded_source.write_text("withdrawn")
+        with patch.object(self.store, "run", return_value="204") as run:
             self.store.apply("check-update", None)
         run.assert_called_once()
+        self.assertIn("X-Glacier-OTA: 2", run.call_args.args)
+        self.assertFalse(self.store.downloaded_source.exists())
         self.assertFalse(self.store.downloaded_lock.exists())
         self.assertIsNone(self.store.view()["update"])
         self.assertEqual(self.store.view()["status"]["stage"], "idle")
+
+    def test_https_channel_missing_route_reports_error(self):
+        self.store.channel_config.parent.mkdir()
+        atomic_json(self.store.channel_config, {"baseUrl": "https://updates.glacieros.org/beta/"})
+        with patch.object(self.store, "run", return_value="404"):
+            with self.assertRaisesRegex(ValueError, "HTTP 404"):
+                self.store.check_release()
+        self.assertFalse(self.store.downloaded_lock.exists())
 
     def test_https_check_pins_all_files_to_the_selected_release(self):
         self.store.channel_config.parent.mkdir()

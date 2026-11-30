@@ -259,10 +259,14 @@ class Store:
             url = base.geturl().rstrip("/")
             curl = ("curl", "--disable", "--proto", "=https", "--silent", "--show-error",
                     "--max-time", "30", "--max-filesize", "65536")
-            status = self.run(*curl, "--write-out", "%{http_code}", "--output",
+            status = self.run(*curl, "--header", "X-Glacier-OTA: 2",
+                              "--write-out", "%{http_code}", "--output",
                               str(path / "flake.lock"), "--suppress-connect-headers",
                               "--dump-header", str(path / "headers"), f"{url}/flake.lock", capture=True)
-            if status == "404":
+            if status == "204":
+                self.downloaded_lock.unlink(missing_ok=True)
+                self.downloaded_source.unlink(missing_ok=True)
+                sync_parent(self.downloaded_lock)
                 return
             if status != "200":
                 raise ValueError(f"The release server returned HTTP {status}.")
