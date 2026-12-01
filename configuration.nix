@@ -53,5 +53,7 @@
   boot.initrd.verbose = false;
   boot.loader.efi.canTouchEfiVariables = true;
   hardware.enableRedistributableFirmware = true;
+  # The early loader applies only microcode matching the CPU vendor and signature.
+  hardware.cpu.intel.updateMicrocode = lib.mkDefault true;
   security.polkit.enable = true;
 }
