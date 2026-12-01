@@ -20,6 +20,7 @@
     "autoLogin": {"type": "boolean"},
     "defaultSession": {"enum": ["gaming", "desktop"]},
     "graphicsDriver": {"enum": ["auto", "mesa", "nvidia-open", "nvidia-proprietary"]},
+    "performanceEpp": {"type": "boolean"},
     "adaptiveSync": {"type": "boolean"},
     "swapGiB": {"type": "integer", "minimum": 0, "maximum": 64, "default": 4}
   }

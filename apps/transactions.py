@@ -184,7 +184,7 @@ class Store:
             "bluetooth": True, "sunshine": False, "automaticUpdates": False, "autoLogin": True,
             "swapGiB": FIELDS["swapGiB"]["default"],
             "decky": False, "ssh": False, "lutris": False, "vlc": False,
-            "defaultSession": "gaming", "graphicsDriver": "auto", "adaptiveSync": False,
+            "defaultSession": "gaming", "graphicsDriver": "auto", "adaptiveSync": False, "performanceEpp": False,
         }
         installed = self.core / "installation.json"
         if installed.is_file():

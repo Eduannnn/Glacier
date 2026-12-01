@@ -18,6 +18,7 @@ FEATURES = {
     "ssh": ("ssh", "SSH server", "Allow remote login with an SSH key"),
     "lutris": ("lutris", "Lutris", "Install the Lutris game launcher"),
     "vlc": ("vlc", "VLC", "Install the VLC media player"),
+    "performance-epp": ("performanceEpp", "Intel performance EPP", "Request faster Intel CPU response on Balanced at startup"),
     "adaptive-sync": ("adaptiveSync", "Adaptive sync", "Use variable refresh in Gaming Mode where supported"),
 }
 ACTIONS = (

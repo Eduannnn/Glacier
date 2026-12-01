@@ -74,7 +74,7 @@ class Preferences(QWidget):
 
         groups = {
             "System": ("hostname", "timezone", "locale", "keyboard", "bluetooth", "ssh", "swapGiB"),
-            "Gaming and display": ("autoLogin", "defaultSession", "graphicsDriver", "adaptiveSync"),
+            "Gaming and display": ("autoLogin", "defaultSession", "graphicsDriver", "adaptiveSync", "performanceEpp"),
             "Apps and services": ("decky", "sunshine", "lutris", "vlc", "automaticUpdates"),
         }
         labels = {
@@ -86,6 +86,7 @@ class Preferences(QWidget):
             "sunshine": "Sunshine streaming", "automaticUpdates": "Prepare staged releases automatically",
             "autoLogin": "Sign in to Linux automatically", "defaultSession": "Default graphical session",
             "graphicsDriver": "Graphics driver", "adaptiveSync": "Gamescope adaptive sync",
+            "performanceEpp": "Intel performance EPP on Balanced at startup",
         }
         for title, keys in groups.items():
             self.preference_sections.append(keys)

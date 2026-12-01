@@ -27,6 +27,7 @@ let
     defaultSession = "gaming";
     graphicsDriver = "auto";
     adaptiveSync = false;
+    performanceEpp = false;
   };
   val = field: raw.${field} or defaults.${field};
   snapshot = pkgs.writeText "settings.json" (builtins.toJSON raw);

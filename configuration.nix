@@ -6,6 +6,7 @@
     ./modules/graphics.nix
     ./modules/release.nix
     ./modules/gaming.nix
+    ./modules/performance-epp.nix
     ./modules/desktop.nix
     ./modules/fastfetch.nix
     ./modules/networking.nix
