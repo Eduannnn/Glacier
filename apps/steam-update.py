@@ -5,7 +5,7 @@ import time
 from client import available_update, request
 
 
-CHANNEL_LABELS = {"stable": "Glacier Stable", "beta": "Glacier Beta"}
+CHANNEL_LABELS = {"stable": "Glacier Stable", "beta": "Glacier Pre-release"}
 
 
 def channel_command(action):

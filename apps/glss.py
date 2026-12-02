@@ -26,7 +26,7 @@ ACTIONS = (
      "Put Return to Gaming Mode back on the Plasma desktop", ("restore-gamemode-shortcut",)),
     ("check", "Check for updates", "Check the current signed OTA channel", ("check",)),
     ("update", "Install an update", "Check the signed OTA channel and show build progress in this terminal", ("update",)),
-    ("channel", "Change update channel", "Choose Glacier Stable or Glacier Beta", ("channel", None)),
+    ("channel", "Change update channel", "Choose Glacier Stable or Glacier Pre-release", ("channel", None)),
     ("reboot", "Reboot Glacier", "Restart the system and activate any prepared generation", ("reboot",)),
     ("pending", "Pending changes", "Show a staged generation and its preferences", ("pending",)),
     ("rollback", "Rollback a generation", "Choose an earlier generation for the next reboot", ("rollback", None)),
@@ -200,7 +200,7 @@ def run(action, target=None):
         print_pending(request("status"))
     elif action == "channel":
         target = target or pick([("stable", "Glacier Stable · tested releases"),
-                                 ("beta", "Glacier Beta · early releases")], "Update channel")
+                                 ("beta", "Glacier Pre-release · early releases")], "Update channel")
         if target:
             mutate("select-release-channel", target)
     elif action == "rollback":

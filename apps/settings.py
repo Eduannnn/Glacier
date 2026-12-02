@@ -242,7 +242,7 @@ class Preferences(QWidget):
         actions.addWidget(self.update_label)
         self.channels = QComboBox()
         self.channels.addItem("Glacier Stable", "stable")
-        self.channels.addItem("Glacier Beta", "beta")
+        self.channels.addItem("Glacier Pre-release", "beta")
         actions.addWidget(self.channels)
         self.channel_button = button("Set update channel",
                                      lambda: self.change("select-release-channel", self.channels.currentData()), actions)
