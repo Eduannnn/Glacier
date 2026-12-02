@@ -1,0 +1,18 @@
+--- a/drivers/platform/x86/dell/alienware-wmi-wmax.c
++++ b/drivers/platform/x86/dell/alienware-wmi-wmax.c
+@@ -224,6 +224,15 @@
+ 			DMI_MATCH(DMI_PRODUCT_NAME, "G3"),
+ 		},
+ 		.driver_data = &g_series_quirks,
++	},
++	{
++		/* The desktop exposes USTT profiles without laptop Game Shift. */
++		.ident = "Dell G5 5090",
++		.matches = {
++			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "Dell Inc."),
++			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "G5 5090"),
++		},
++		.driver_data = &generic_quirks,
+ 	},
+ 	{
+ 		.ident = "Dell Inc. G5",

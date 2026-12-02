@@ -22,6 +22,11 @@
       "steam" "steam-unwrapped" "steam-original" "steam-runtime"
       "nvidia-x11" "nvidia-kernel-modules" "nvidia-settings" "nvidia-persistenced"
     ];
+  boot.kernelPatches = [{
+    name = "dell-g5-5090-platform-profile";
+    patch = ./modules/dell-g5-5090-platform-profile.patch;
+  }];
+
   boot.loader.systemd-boot = {
     enable = true;
     # Leave room for a pending boot before the settings service prunes to ten.
