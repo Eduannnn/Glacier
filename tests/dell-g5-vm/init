@@ -1,0 +1,36 @@
+#!/bin/busybox sh
+set -eu
+trap 'echo AWCC_TEST_FAILED; /bin/busybox poweroff -f' EXIT
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+for module in /modules/*.ko; do
+    insmod "$module"
+done
+profile=/sys/firmware/acpi/platform_profile
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    [ ! -e "$profile" ] || break
+    sleep 1
+done
+product=$(cat /sys/class/dmi/id/product_name)
+choices=$(cat "${profile}_choices")
+echo "$product choices: $choices"
+case " $(cat /proc/cmdline) " in
+    *" awcc_expect=desktop "*) test "$choices" = "quiet balanced balanced-performance custom" ;;
+    *" awcc_expect=gmode "*) test "$choices" = "quiet balanced balanced-performance performance custom" ;;
+    *) exit 1 ;;
+esac
+for mode in quiet balanced-performance balanced; do
+    echo "$mode" > "$profile"
+    actual=$(cat "$profile")
+    echo "set $mode, firmware readback $actual"
+    test "$actual" = "$mode"
+done
+if echo performance > "$profile"; then
+    echo "Unexpectedly accepted unsupported synthetic firmware profile"
+    exit 1
+fi
+test "$(cat "$profile")" = balanced
+trap - EXIT
+echo AWCC_TEST_PASSED
+poweroff -f
