@@ -95,6 +95,18 @@ class FakeSystem(Store):
 
 
 class PreferencesTests(unittest.TestCase):
+    def test_cli_uses_release_channel_display_names(self):
+        from glss import FEATURES, show_status
+
+        for channel, label in (("stable", "Glacier Stable"), ("beta", "Glacier Pre-release")):
+            with self.subTest(channel=channel), patch("builtins.print") as output:
+                show_status({
+                    "current": 1, "release": "a" * 40, "osUpdateChannel": channel,
+                    "settings": {key: False for key, _, _ in FEATURES.values()},
+                    "status": {"message": "Ready"}, "pending": False,
+                })
+            output.assert_any_call(f"OS channel: {label}")
+
     def test_cli_batches_validated_preferences(self):
         with patch("glss.mutate") as mutate:
             self.assertEqual(glss_main(["set", "decky=on", "adaptive-sync=off", "vlc=true"]), 0)

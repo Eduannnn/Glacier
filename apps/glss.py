@@ -9,7 +9,7 @@ import termios
 import tty
 from contextlib import contextmanager
 
-from client import available_update, request, restart
+from client import CHANNEL_LABELS, available_update, request, restart
 from preferences import FIELDS, validate
 
 FEATURES = {
@@ -170,7 +170,7 @@ def show_status(view):
     print(f"Glacier {version} · {info.nodename} · Linux {info.release}")
     print(f"Generation {view['current']} · NixOS pin {view['release'][:12]}")
     channel = view.get("osUpdateChannel")
-    print(f"OS channel: {('Glacier ' + channel.title()) if channel else 'unconfigured'}")
+    print(f"OS channel: {CHANNEL_LABELS.get(channel, 'unconfigured')}")
     for key, title, _ in FEATURES.values():
         print(f"{title}: {'enabled' if view['settings'][key] else 'disabled'}")
     if available_update(view):
@@ -199,8 +199,8 @@ def run(action, target=None):
     elif action == "pending":
         print_pending(request("status"))
     elif action == "channel":
-        target = target or pick([("stable", "Glacier Stable · tested releases"),
-                                 ("beta", "Glacier Pre-release · early releases")], "Update channel")
+        target = target or pick([("stable", f"{CHANNEL_LABELS['stable']} · tested releases"),
+                                 ("beta", f"{CHANNEL_LABELS['beta']} · early releases")], "Update channel")
         if target:
             mutate("select-release-channel", target)
     elif action == "rollback":

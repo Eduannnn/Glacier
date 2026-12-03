@@ -3,6 +3,7 @@ import json
 import socket
 import subprocess
 
+CHANNEL_LABELS = {"stable": "Glacier Stable", "beta": "Glacier Pre-release"}
 ADDRESS = "/run/nixos-user-settings/backend.sock"
 
 

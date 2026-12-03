@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
 )
 
 from appearance import apply_appearance, window_layout
-from client import available_update, request, restart
+from client import CHANNEL_LABELS, available_update, request, restart
 from preferences import FIELDS, validate
 from recovery_dialog import read_report, show_recovery
 
@@ -241,8 +241,8 @@ class Preferences(QWidget):
         actions.addWidget(self.release)
         actions.addWidget(self.update_label)
         self.channels = QComboBox()
-        self.channels.addItem("Glacier Stable", "stable")
-        self.channels.addItem("Glacier Pre-release", "beta")
+        for channel, label in CHANNEL_LABELS.items():
+            self.channels.addItem(label, channel)
         actions.addWidget(self.channels)
         self.channel_button = button("Set update channel",
                                      lambda: self.change("select-release-channel", self.channels.currentData()), actions)

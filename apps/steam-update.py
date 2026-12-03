@@ -2,17 +2,14 @@
 import sys
 import time
 
-from client import available_update, request
-
-
-CHANNEL_LABELS = {"stable": "Glacier Stable", "beta": "Glacier Pre-release"}
+from client import CHANNEL_LABELS, available_update, request
 
 
 def channel_command(action):
     if action in ("-c", "-l"):
         channel = request("status")["osUpdateChannel"]
         if action == "-c":
-            label = CHANNEL_LABELS.get(channel, channel)
+            label = CHANNEL_LABELS.get(channel)
         else:
             # Steam hides a custom option when it is not the current branch.
             label = {"stable": "beta", "beta": "rel"}.get(channel)
