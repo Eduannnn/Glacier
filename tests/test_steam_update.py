@@ -15,7 +15,7 @@ class SteamUpdateTests(unittest.TestCase):
     def test_check_reports_user_flatpak_updates_without_an_os_update(self):
         status = {"status": {"stage": "idle"}, "pending": False}
         with patch.dict(main.__globals__) as namespace, patch("builtins.print") as output:
-            namespace["request"] = Mock(side_effect=[{"accepted": True}, status])
+            namespace["request"] = Mock(return_value=status)
             namespace["has_updates"] = Mock(side_effect=[False, True])
             self.assertEqual(main(["check"]), 0)
         output.assert_called_once_with("Flatpak updates available")

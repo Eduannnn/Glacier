@@ -10,7 +10,6 @@ let
   };
   terminalUpdater = pkgs.writeShellScript "glacier-terminal-update" ''
     case "$#:$1" in
-      1:check) exec ${lib.getExe backend} check-update --foreground ;;
       1:update) exec ${lib.getExe backend} update-all --foreground ;;
       1:reset|1:cancel) exec ${lib.getExe backend} "$1" --foreground ;;
       2:patch|2:rollback|2:select-release-channel)
@@ -106,7 +105,7 @@ let
         <annotate key="org.freedesktop.policykit.exec.path">${terminalUpdater}</annotate>
       </action>
       <action id="org.nixos.user-settings.steam-update">
-        <description>Check or apply a signed system update from Steam</description>
+        <description>Change the Glacier update channel from Steam</description>
         <defaults>
           <allow_any>no</allow_any>
           <allow_inactive>no</allow_inactive>

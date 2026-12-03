@@ -15,10 +15,8 @@ from preferences import decode
 from transactions import Store
 
 ADDRESS = "/run/nixos-user-settings/backend.sock"
-MUTATIONS = {"apply", "patch", "reset", "update", "check-update", "rollback", "cancel", "select-release-channel", "verify-recovery"}
+MUTATIONS = {"apply", "patch", "reset", "update", "rollback", "cancel", "select-release-channel", "verify-recovery"}
 STEAM_ACTIONS = {
-    "steam-check-update": "check-update",
-    "steam-update": "update-all",
     "steam-select-channel": "select-release-channel",
 }
 LIMIT = 65536
@@ -68,8 +66,20 @@ class Request(socketserver.StreamRequestHandler):
         operation = request.get("operation")
         if operation == "status":
             return self.server.store.view()
-        if not isinstance(operation, str) or (operation not in MUTATIONS and operation not in STEAM_ACTIONS):
+        if operation in ("check-update", "steam-check-update"):
+            if request.get("payload") is not None:
+                raise ValueError("An update check takes no arguments.")
+            if not self.server.operation_lock.acquire(blocking=False):
+                raise ValueError("Another system operation is in progress.")
+            try:
+                return self.server.store.check_for_updates()
+            finally:
+                self.server.operation_lock.release()
+        if not isinstance(operation, str) or (operation not in MUTATIONS and operation not in STEAM_ACTIONS
+                                              and operation != "steam-update"):
             raise ValueError("Unsupported system operation.")
+        if operation == "steam-update" and request.get("payload") is not None:
+            raise ValueError("An update install takes no arguments.")
         pid, uid, _ = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         if operation in STEAM_ACTIONS:
             payload = request.get("payload")
@@ -78,6 +88,8 @@ class Request(socketserver.StreamRequestHandler):
             operation = STEAM_ACTIONS[operation]
         else:
             allowed = authorised(pid, uid)
+            if operation == "steam-update":
+                operation = "update-all"
         if not allowed:
             raise ValueError("Linux administrator authorisation is required.")
         if not self.server.operation_lock.acquire(blocking=False):
@@ -136,7 +148,7 @@ def main():
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=["serve", "reconcile", "automatic-update", "refresh-release", "status",
-                                             "apply", "patch", "reset", "update", "update-all", "check-update", "rollback", "cancel",
+                                             "apply", "patch", "reset", "update", "update-all", "rollback", "cancel",
                                              "select-release-channel"])
     parser.add_argument("--foreground", action="store_true")
     parser.add_argument("payload", nargs="?")
@@ -144,7 +156,7 @@ def main():
     if os.geteuid() != 0:
         parser.error("This recovery command requires Linux administrator access.")
     if commands.foreground:
-        without_payload = {"update", "update-all", "check-update", "reset", "cancel"}
+        without_payload = {"update", "update-all", "reset", "cancel"}
         with_payload = {"patch", "rollback", "select-release-channel"}
         allowed = with_payload if commands.payload is not None else without_payload
         if commands.operation not in allowed:

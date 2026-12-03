@@ -10,7 +10,7 @@ import termios
 import tty
 from contextlib import contextmanager
 
-from client import CHANNEL_LABELS, available_update, request, restart
+from client import CHANNEL_LABELS, UPDATE_CHECK_TIMEOUT, available_update, request, restart
 from flatpak_updates import update as update_flatpaks
 from preferences import FIELDS, validate
 
@@ -195,10 +195,20 @@ def run(action, target=None):
         with terminal_auth():
             restart()
     elif action == "check":
-        subprocess.run(["/run/wrappers/bin/pkexec", "glacier-terminal-update", "check"], check=True)
+        print("Checking for a signed Glacier update…", flush=True)
+        view = request("check-update", timeout=UPDATE_CHECK_TIMEOUT)
+        if view["pending"]:
+            print("A system change is ready to apply on reboot.")
+        elif available_update(view):
+            version = view.get("updateVersion")
+            print(f"Glacier {version} is available." if version else "A Glacier update is available.")
+        elif view.get("update") == "invalid":
+            raise ValueError("Glacier could not determine whether an update is available.")
+        else:
+            print("Glacier is up to date.")
     elif action == "update":
-        system = subprocess.run(["/run/wrappers/bin/pkexec", "glacier-terminal-update", "update"])
-        failures = ["The system update failed."] if system.returncode else []
+        mutate("update")
+        failures = []
         print("Updating user Flatpak apps and runtimes…", flush=True)
         try:
             update_flatpaks("--user")

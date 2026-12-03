@@ -252,6 +252,13 @@ class Store:
             if not self.journal.exists():
                 self.check_release(quiet=True)
 
+    def check_for_updates(self):
+        with self.take_lock():
+            if self.release_channel_url() is None:
+                raise ValueError("No signed Glacier update channel is configured.")
+            self.check_release(quiet=True)
+            return self.view()
+
     def check_release(self, *, quiet=False):
         base = self.release_channel_url()
         if base is None:
@@ -715,7 +722,7 @@ class Store:
                 self.status("updating-flatpaks", "Updating system Flatpak apps and runtimes…")
                 update_flatpaks("--system")
                 operation = "update"
-            if ((full_update or (self.foreground and operation in {"check-update", "update"}))
+            if ((full_update or (self.foreground and operation == "update"))
                     and previous and previous["phase"] == "scheduled"):
                 self.status("scheduled", "An update or configuration change is already staged. Run glss reboot to apply it.")
                 return
@@ -780,23 +787,6 @@ class Store:
                         return
                     raise ValueError("No newer maintainer-tested release is available.")
                 settings = current
-            elif operation == "check-update":
-                if self.foreground and self.release_channel_url() is None:
-                    raise ValueError("No signed Glacier update channel is configured.")
-                self.check_release()
-                message = "Finished checking for a tested release."
-                if self.foreground:
-                    offered = self.offered_source(active, released_source)
-                    latest = self.latest_release()
-                    if offered:
-                        version = release_version(offered)
-                        message = f"Glacier {version} is available." if version else "A Glacier update is available."
-                    elif latest and release_epoch(latest) > release_epoch(lock):
-                        message = "A Glacier update is available."
-                    else:
-                        message = "Glacier is up to date."
-                self.status("idle", message)
-                return
             elif operation == "rollback":
                 if type(payload) is not int:
                     raise ValueError("Select a generation number.")

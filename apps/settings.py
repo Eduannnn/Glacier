@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
 )
 
 from appearance import apply_appearance, window_layout
-from client import CHANNEL_LABELS, available_update, request, restart
+from client import CHANNEL_LABELS, UPDATE_CHECK_TIMEOUT, available_update, request, restart
 from preferences import FIELDS, validate
 from recovery_dialog import read_report, show_recovery
 
@@ -261,8 +261,9 @@ class Preferences(QWidget):
         self.cancel = button("Cancel pending restart change", lambda: self.change("cancel"), actions)
 
     def submit(self, operation, payload=None):
+        timeout = {"status": 3, "check-update": UPDATE_CHECK_TIMEOUT}.get(operation, 125)
         future = (self.executor.submit(restart) if operation == "restart"
-                  else self.executor.submit(request, operation, payload, 3 if operation == "status" else 125))
+                  else self.executor.submit(request, operation, payload, timeout))
 
         def complete(done):
             try:
@@ -280,7 +281,8 @@ class Preferences(QWidget):
 
     def change(self, operation, payload=None):
         self.waiting = True
-        self.state.setText("Waiting for administrator authentication…")
+        self.state.setText("Checking for a signed Glacier update…" if operation == "check-update"
+                           else "Waiting for administrator authentication…")
         self.controls()
         self.submit(operation, payload)
 

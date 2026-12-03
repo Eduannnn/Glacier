@@ -4,6 +4,7 @@ import socket
 import subprocess
 
 CHANNEL_LABELS = {"stable": "Glacier Stable", "beta": "Glacier Pre-release"}
+UPDATE_CHECK_TIMEOUT = 185
 ADDRESS = "/run/nixos-user-settings/backend.sock"
 
 

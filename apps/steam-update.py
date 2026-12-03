@@ -3,7 +3,7 @@ import subprocess
 import sys
 import time
 
-from client import CHANNEL_LABELS, available_update, request
+from client import CHANNEL_LABELS, UPDATE_CHECK_TIMEOUT, available_update, request
 from flatpak_updates import has_updates, update as update_flatpaks
 
 
@@ -50,8 +50,20 @@ def main(arguments):
         return 1
     checking = "check" in arguments
     try:
-        request("steam-check-update" if checking else "steam-update", timeout=10)
-        deadline = time.monotonic() + (75 if checking else 3600)
+        if checking:
+            result = request("steam-check-update", timeout=UPDATE_CHECK_TIMEOUT)
+            if available_update(result):
+                version = result.get("updateVersion")
+                print(f"Update available: Glacier {version}" if version else "Glacier update available")
+                return 0
+            if result.get("update") == "invalid":
+                raise ValueError("Glacier could not determine whether an update is available.")
+            if has_updates("--system") or has_updates("--user"):
+                print("Flatpak updates available")
+                return 0
+            return 7
+        request("steam-update", timeout=125)
+        deadline = time.monotonic() + 3600
         progress = None
         while time.monotonic() < deadline:
             result = request("status")
@@ -59,25 +71,15 @@ def main(arguments):
             stage = status["stage"]
             if stage == "error":
                 raise ValueError(status["message"])
-            if checking and stage == "idle":
-                if available_update(result):
-                    version = result.get("updateVersion")
-                    print(f"Update available: Glacier {version}" if version else "Glacier update available")
-                    return 0
-                if has_updates("--system") or has_updates("--user"):
-                    print("Flatpak updates available")
-                    return 0
-                return 7
-            if not checking:
-                if stage == "idle" or (stage == "scheduled" and result["pending"]):
-                    # Steam expects only percentage lines on stdout during installation.
-                    update_flatpaks("--user", output=sys.stderr)
-                    print("100%", flush=True)
-                    return 0
-                percentage = {"preparing": 5, "updating-flatpaks": 10, "evaluating": 15, "building": 35}.get(stage)
-                if percentage is not None and percentage != progress and (progress is None or percentage > progress):
-                    print(f"{percentage}%", flush=True)
-                    progress = percentage
+            if stage == "idle" or (stage == "scheduled" and result["pending"]):
+                # Steam expects only percentage lines on stdout during installation.
+                update_flatpaks("--user", output=sys.stderr)
+                print("100%", flush=True)
+                return 0
+            percentage = {"preparing": 5, "updating-flatpaks": 10, "evaluating": 15, "building": 35}.get(stage)
+            if percentage is not None and percentage != progress and (progress is None or percentage > progress):
+                print(f"{percentage}%", flush=True)
+                progress = percentage
             time.sleep(1)
         raise ValueError("The update request timed out. Check Glacier Settings for its current status.")
     except (OSError, ValueError, subprocess.SubprocessError) as error:

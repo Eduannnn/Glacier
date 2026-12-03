@@ -95,6 +95,18 @@ class FakeSystem(Store):
 
 
 class PreferencesTests(unittest.TestCase):
+    def test_glss_check_displays_available_release_without_running_admin_helper(self):
+        from glss import UPDATE_CHECK_TIMEOUT, run
+
+        view = {"pending": False, "update": "candidate", "updateVersion": "1.0.0"}
+        with patch("glss.request", return_value=view) as request, patch("glss.subprocess.run") as command, patch(
+            "builtins.print"
+        ) as output:
+            run("check")
+        request.assert_called_once_with("check-update", timeout=UPDATE_CHECK_TIMEOUT)
+        command.assert_not_called()
+        output.assert_called_with("Glacier 1.0.0 is available.")
+
     def test_glss_update_updates_user_flatpaks_and_prompts_only_for_pending_system(self):
         from glss import run
         for pending in (False, True):
@@ -103,19 +115,19 @@ class PreferencesTests(unittest.TestCase):
             ) as flatpaks, patch("glss.request", return_value={"pending": pending}), patch("glss.update_done") as done:
                 run("update")
             self.assertEqual(system.call_count, 2)
-            system.assert_any_call(["/run/wrappers/bin/pkexec", "glacier-terminal-update", "update"])
+            system.assert_any_call(["/run/wrappers/bin/pkexec", "glacier-terminal-update", "update"], check=True)
             system.assert_any_call(["nix", "profile", "upgrade", "--all"], check=True)
             flatpaks.assert_called_once_with("--user")
             self.assertEqual(done.call_count, int(pending))
 
-    def test_glss_update_attempts_user_flatpaks_on_system_failure(self):
+    def test_glss_update_stops_when_admin_helper_fails(self):
         from glss import run
-        with patch("glss.subprocess.run", return_value=Mock(returncode=1)), patch(
+        with patch("glss.mutate", side_effect=subprocess.CalledProcessError(126, "pkexec")), patch(
             "glss.update_flatpaks"
         ) as flatpaks, patch("glss.request") as status:
-            with self.assertRaisesRegex(ValueError, "The system update failed"):
+            with self.assertRaises(subprocess.CalledProcessError):
                 run("update")
-        flatpaks.assert_called_once_with("--user")
+        flatpaks.assert_not_called()
         status.assert_not_called()
 
     def test_cli_mutations_execute_in_the_terminal(self):
@@ -203,6 +215,28 @@ class InstallerTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_update_checks_return_fresh_results_without_polkit(self):
+        req = object.__new__(Request)
+        req.request = Mock()
+        req.server = Mock()
+        with patch("backend.authorised") as polkit:
+            for operation in ("check-update", "steam-check-update"):
+                self.assertIs(req.process({"operation": operation}), req.server.store.check_for_updates.return_value)
+        polkit.assert_not_called()
+        req.request.getsockopt.assert_not_called()
+        self.assertEqual(req.server.operation_lock.release.call_count, 2)
+
+    def test_steam_install_requires_admin_authorisation(self):
+        req = object.__new__(Request)
+        req.request = Mock()
+        req.request.getsockopt.return_value = struct.pack("3i", 42, 1000, 1000)
+        req.server = Mock()
+        with patch.object(socket, "SO_PEERCRED", 17, create=True), patch("backend.authorised", return_value=False) as polkit:
+            with self.assertRaisesRegex(ValueError, "authorisation"):
+                req.process({"operation": "steam-update"})
+        polkit.assert_called_once_with(42, 1000)
+        req.server.operation_lock.acquire.assert_not_called()
+
     def test_mutation_is_rejected_before_state_access_when_polkit_denies_it(self):
         req = object.__new__(Request)
         req.request = Mock()
@@ -221,7 +255,7 @@ class ProtocolTests(unittest.TestCase):
         req.request.getsockopt.return_value = struct.pack("3i", 42, 1000, 1000)
         req.server = Mock()
         with patch.object(socket, "SO_PEERCRED", 17, create=True), patch("backend.authorised") as polkit:
-            with self.assertRaisesRegex(ValueError, "authorisation"):
+            with self.assertRaisesRegex(ValueError, "takes no arguments"):
                 req.process({"operation": "steam-update", "payload": {"url": "https://other.example"}})
         polkit.assert_not_called()
         req.server.operation_lock.acquire.assert_not_called()
@@ -523,7 +557,7 @@ class TransactionTests(unittest.TestCase):
         atomic_json(self.store.downloaded_lock, self.store.fake_lock)
         self.store.downloaded_source.write_text("withdrawn")
         with patch.object(self.store, "run", return_value="204") as run:
-            self.store.apply("check-update", None)
+            self.store.check_for_updates()
         run.assert_called_once()
         self.assertIn("X-Glacier-OTA: 2", run.call_args.args)
         self.assertFalse(self.store.downloaded_source.exists())
