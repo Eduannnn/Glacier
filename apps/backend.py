@@ -136,14 +136,19 @@ def main():
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=["serve", "reconcile", "automatic-update", "refresh-release", "status",
-                                             "apply", "reset", "update", "update-all", "check-update", "rollback", "cancel"])
+                                             "apply", "patch", "reset", "update", "update-all", "check-update", "rollback", "cancel",
+                                             "select-release-channel"])
     parser.add_argument("--foreground", action="store_true")
     parser.add_argument("payload", nargs="?")
     commands = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("This recovery command requires Linux administrator access.")
-    if commands.foreground and (commands.operation not in ("update", "update-all", "check-update") or commands.payload is not None):
-        parser.error("Foreground mode supports only update checks and installation.")
+    if commands.foreground:
+        without_payload = {"update", "update-all", "check-update", "reset", "cancel"}
+        with_payload = {"patch", "rollback", "select-release-channel"}
+        allowed = with_payload if commands.payload is not None else without_payload
+        if commands.operation not in allowed:
+            parser.error("Unsupported terminal operation or arguments.")
     os.umask(0o077)
     store = Store(foreground=commands.foreground)
     if commands.operation == "serve":
@@ -154,14 +159,14 @@ def main():
     elif commands.operation == "status":
         print(json.dumps(store.view(), indent=2))
     else:
-        payload = decode(commands.payload) if commands.payload is not None else None
         try:
+            payload = decode(commands.payload) if commands.payload is not None else None
             if commands.operation == "refresh-release":
                 store.refresh_release()
             else:
                 store.apply(commands.operation, payload)
         except KeyboardInterrupt:
-            logging.error("Update interrupted.")
+            logging.error("Operation interrupted.")
             return 130
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             logging.error("%s", exc)

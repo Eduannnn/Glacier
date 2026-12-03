@@ -492,7 +492,8 @@ class Store:
             self.run("nix", "eval", "--no-write-lock-file", "--raw", flake + ".drvPath", capture=True)
             self.status("building", "Building and verifying the candidate system…")
             target = self.run(
-                "nix", "build", "--no-write-lock-file", "--out-link", str(self.candidate_root),
+                "nix", "build", *(("--print-build-logs",) if self.foreground else ()),
+                "--no-write-lock-file", "--out-link", str(self.candidate_root),
                 "--print-out-paths", flake, capture=True,
             ).strip()
         return checked_system(Path(target))

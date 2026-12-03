@@ -9,10 +9,13 @@ let
     tools = (with pkgs; [ coreutils curl nix openssl polkit procps systemd ]) ++ [ config.services.flatpak.package ];
   };
   terminalUpdater = pkgs.writeShellScript "glacier-terminal-update" ''
-    [ "$#" -eq 1 ] || exit 2
-    case "$1" in
-      check) exec ${lib.getExe backend} check-update --foreground ;;
-      update) exec ${lib.getExe backend} update-all --foreground ;;
+    case "$#:$1" in
+      1:check) exec ${lib.getExe backend} check-update --foreground ;;
+      1:update) exec ${lib.getExe backend} update-all --foreground ;;
+      1:reset|1:cancel) exec ${lib.getExe backend} "$1" --foreground ;;
+      2:patch|2:rollback|2:select-release-channel)
+        exec ${lib.getExe backend} --foreground -- "$1" "$2"
+        ;;
       *) exit 2 ;;
     esac
   '';
@@ -93,8 +96,8 @@ let
         </defaults>
       </action>
       <action id="org.nixos.user-settings.terminal-update">
-        <description>Run a signed Glacier update in a terminal</description>
-        <message>Administrator authentication is required to check or install a Glacier update.</message>
+        <description>Manage Glacier from a terminal</description>
+        <message>Administrator authentication is required to manage Glacier from this terminal.</message>
         <defaults>
           <allow_any>no</allow_any>
           <allow_inactive>auth_admin</allow_inactive>

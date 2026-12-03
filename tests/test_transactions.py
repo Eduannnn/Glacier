@@ -118,6 +118,19 @@ class PreferencesTests(unittest.TestCase):
         flatpaks.assert_called_once_with("--user")
         status.assert_not_called()
 
+    def test_cli_mutations_execute_in_the_terminal(self):
+        from glss import mutate
+
+        for operation, payload in (("patch", {"ssh": True}), ("rollback", 1),
+                                   ("select-release-channel", "beta"), ("cancel", None), ("reset", None)):
+            with self.subTest(operation=operation), patch("glss.subprocess.run") as run, patch("glss.request") as request:
+                mutate(operation, payload)
+            arguments = ["/run/wrappers/bin/pkexec", "glacier-terminal-update", operation]
+            if payload is not None:
+                arguments.append(json.dumps(payload))
+            run.assert_called_once_with(arguments, check=True)
+            request.assert_not_called()
+
     def test_cli_uses_release_channel_display_names(self):
         from glss import FEATURES, show_status
 

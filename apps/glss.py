@@ -1,5 +1,6 @@
 """GLSS (Glacier Linux System Setup)"""
 import argparse
+import json
 import os
 import select
 import signal
@@ -63,10 +64,10 @@ def terminal_auth():
 
 
 def mutate(operation, payload=None):
-    with terminal_auth():
-        request(operation, payload, timeout=125)
-    print("Request accepted. The settings service will finish it in the background.")
-    print("Run glss status to check progress.")
+    command = ["/run/wrappers/bin/pkexec", "glacier-terminal-update", operation]
+    if payload is not None:
+        command.append(json.dumps(payload))
+    subprocess.run(command, check=True)
 
 
 def close_terminal():
