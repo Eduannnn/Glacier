@@ -18,7 +18,7 @@ ADDRESS = "/run/nixos-user-settings/backend.sock"
 MUTATIONS = {"apply", "patch", "reset", "update", "check-update", "rollback", "cancel", "select-release-channel", "verify-recovery"}
 STEAM_ACTIONS = {
     "steam-check-update": "check-update",
-    "steam-update": "update",
+    "steam-update": "update-all",
     "steam-select-channel": "select-release-channel",
 }
 LIMIT = 65536
@@ -136,14 +136,14 @@ def main():
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=["serve", "reconcile", "automatic-update", "refresh-release", "status",
-                                             "apply", "reset", "update", "check-update", "rollback", "cancel"])
+                                             "apply", "reset", "update", "update-all", "check-update", "rollback", "cancel"])
     parser.add_argument("--foreground", action="store_true")
     parser.add_argument("payload", nargs="?")
     commands = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("This recovery command requires Linux administrator access.")
-    if commands.foreground and (commands.operation not in ("update", "check-update") or commands.payload is not None):
-        parser.error("Foreground mode supports only signed OTA checks and updates.")
+    if commands.foreground and (commands.operation not in ("update", "update-all", "check-update") or commands.payload is not None):
+        parser.error("Foreground mode supports only update checks and installation.")
     os.umask(0o077)
     store = Store(foreground=commands.foreground)
     if commands.operation == "serve":

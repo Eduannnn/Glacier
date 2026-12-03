@@ -1,8 +1,10 @@
 """Serve the update helper invoked by Steam's native System settings."""
+import subprocess
 import sys
 import time
 
 from client import CHANNEL_LABELS, available_update, request
+from flatpak_updates import has_updates, update as update_flatpaks
 
 
 def channel_command(action):
@@ -62,20 +64,23 @@ def main(arguments):
                     version = result.get("updateVersion")
                     print(f"Update available: Glacier {version}" if version else "Glacier update available")
                     return 0
+                if has_updates("--system") or has_updates("--user"):
+                    print("Flatpak updates available")
+                    return 0
                 return 7
             if not checking:
-                if stage == "scheduled" and result["pending"]:
+                if stage == "idle" or (stage == "scheduled" and result["pending"]):
+                    # Steam expects only percentage lines on stdout during installation.
+                    update_flatpaks("--user", output=sys.stderr)
                     print("100%", flush=True)
                     return 0
-                if stage == "idle":
-                    raise ValueError(status["message"])
-                percentage = {"preparing": 5, "evaluating": 15, "building": 35}.get(stage)
+                percentage = {"preparing": 5, "updating-flatpaks": 10, "evaluating": 15, "building": 35}.get(stage)
                 if percentage is not None and percentage != progress and (progress is None or percentage > progress):
                     print(f"{percentage}%", flush=True)
                     progress = percentage
             time.sleep(1)
         raise ValueError("The update request timed out. Check Glacier Settings for its current status.")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         return 1
 

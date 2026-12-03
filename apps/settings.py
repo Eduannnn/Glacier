@@ -75,7 +75,7 @@ class Preferences(QWidget):
         groups = {
             "System": ("hostname", "timezone", "locale", "keyboard", "bluetooth", "ssh", "swapGiB"),
             "Gaming and display": ("autoLogin", "defaultSession", "graphicsDriver", "adaptiveSync", "performanceEpp"),
-            "Apps and services": ("decky", "sunshine", "lutris", "vlc", "automaticUpdates"),
+            "Apps and services": ("decky", "sunshine", "lutris", "vlc", "automaticUpdates", "upstreamNixUpdates"),
         }
         labels = {
             "swapGiB": "Swap size",
@@ -84,6 +84,7 @@ class Preferences(QWidget):
             "decky": "Decky Loader", "ssh": "SSH server",
             "lutris": "Lutris", "vlc": "VLC media player",
             "sunshine": "Sunshine streaming", "automaticUpdates": "Prepare staged releases automatically",
+            "upstreamNixUpdates": "Update Nix packages independently",
             "autoLogin": "Sign in to Linux automatically", "defaultSession": "Default graphical session",
             "graphicsDriver": "Graphics driver", "adaptiveSync": "Gamescope adaptive sync",
             "performanceEpp": "Intel performance EPP on Balanced at startup",

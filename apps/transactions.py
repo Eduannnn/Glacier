@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from flatpak_updates import update as update_flatpaks
 from preferences import FIELDS, decode, validate
 from release_source import SOURCE_LIMIT, decode_source, release_version, write_source
 
@@ -181,7 +182,7 @@ class Store:
     def defaults(self):
         defaults = {
             "hostname": "nixos", "timezone": "Etc/UTC", "locale": "en_US.UTF-8", "keyboard": "us",
-            "bluetooth": True, "sunshine": False, "automaticUpdates": False, "autoLogin": True,
+            "bluetooth": True, "sunshine": False, "automaticUpdates": False, "upstreamNixUpdates": False, "autoLogin": True,
             "swapGiB": FIELDS["swapGiB"]["default"],
             "decky": False, "ssh": False, "lutris": False, "vlc": False,
             "defaultSession": "gaming", "graphicsDriver": "auto", "adaptiveSync": False, "performanceEpp": False,
@@ -213,7 +214,10 @@ class Store:
             return None
         if installed and candidate["manifest"]["sourceSequence"] <= installed["manifest"]["sourceSequence"]:
             return None
-        if release_epoch(candidate["lock"]) < release_epoch(self.active_lock(active)):
+        # A new signed source release can bring its own tested pin after an
+        # upstream package refresh. Compare it to the last signed source pin.
+        baseline = installed["lock"] if installed else self.active_lock(active)
+        if release_epoch(candidate["lock"]) < release_epoch(baseline):
             return None
         return candidate
 
@@ -441,6 +445,25 @@ class Store:
     def restore_live(self, journal):
         self.restore(journal)
         self.activate(checked_system(Path(journal["base"])), journal["livePreferences"])
+
+    def upstream_nix_lock(self, active_lock):
+        # Write a lock in a throwaway directory. The running configuration and
+        # the OTA cache must keep their original pins.
+        with tempfile.TemporaryDirectory(prefix="upstream-nix-", dir=self.root) as directory:
+            source = Path(directory)
+            (source / "flake.nix").write_text(
+                '{ inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05"; '
+                'outputs = { self, nixpkgs }: {}; }\n'
+            )
+            atomic_json(source / "flake.lock", active_lock)
+            self.status("evaluating", "Checking the upstream NixOS 26.05 package pin…")
+            self.run("nix", "flake", "update", "nixpkgs", "--flake", f"path:{source}")
+            candidate = read_json(source / "flake.lock")
+            if lock_revision(candidate) == lock_revision(active_lock):
+                return active_lock
+            if release_epoch(candidate) <= release_epoch(active_lock):
+                return active_lock
+            return candidate
 
     def build(self, settings, lock, source_release=None):
         if not all((self.core / name).is_file() for name in ("flake.nix", "configuration.nix")):
@@ -686,7 +709,12 @@ class Store:
                 self.status("idle", "The restart change was cancelled.")
                 return
             previous = read_json(self.journal) if self.journal.exists() else None
-            if (self.foreground and operation in {"check-update", "update"}
+            full_update = operation == "update-all"
+            if full_update:
+                self.status("updating-flatpaks", "Updating system Flatpak apps and runtimes…")
+                update_flatpaks("--system")
+                operation = "update"
+            if ((full_update or (self.foreground and operation in {"check-update", "update"}))
                     and previous and previous["phase"] == "scheduled"):
                 self.status("scheduled", "An update or configuration change is already staged. Run glss reboot to apply it.")
                 return
@@ -725,6 +753,8 @@ class Store:
                     if subprocess.run(["pgrep", "-x", "steam|gamescope(-wl)?"], stdout=subprocess.DEVNULL).returncode == 0:
                         return
                     self.check_release()
+                elif full_update:
+                    self.check_release()
                 elif self.foreground:
                     if self.release_channel_url() is None:
                         raise ValueError("No signed Glacier update channel is configured.")
@@ -737,9 +767,12 @@ class Store:
                     lock = source_update["lock"]
                 elif latest and release_epoch(latest) > release_epoch(lock):
                     lock = latest
+                elif (full_update and self.foreground and current.get("upstreamNixUpdates", False)
+                      and (upstream_lock := self.upstream_nix_lock(lock)) != lock):
+                    lock = upstream_lock
                 else:
-                    if self.foreground:
-                        self.status("idle", "Glacier is up to date.")
+                    if full_update or self.foreground:
+                        self.status("idle", "Glacier is up to date. System Flatpak updates finished." if full_update else "Glacier is up to date.")
                         return
                     if operation == "automatic-update":
                         self.status("idle", "No newer tested release is available.")

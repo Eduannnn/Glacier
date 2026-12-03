@@ -95,6 +95,29 @@ class FakeSystem(Store):
 
 
 class PreferencesTests(unittest.TestCase):
+    def test_glss_update_updates_user_flatpaks_and_prompts_only_for_pending_system(self):
+        from glss import run
+        for pending in (False, True):
+            with self.subTest(pending=pending), patch("glss.subprocess.run", return_value=Mock(returncode=0)) as system, patch(
+                "glss.update_flatpaks"
+            ) as flatpaks, patch("glss.request", return_value={"pending": pending}), patch("glss.update_done") as done:
+                run("update")
+            self.assertEqual(system.call_count, 2)
+            system.assert_any_call(["/run/wrappers/bin/pkexec", "glacier-terminal-update", "update"])
+            system.assert_any_call(["nix", "profile", "upgrade", "--all"], check=True)
+            flatpaks.assert_called_once_with("--user")
+            self.assertEqual(done.call_count, int(pending))
+
+    def test_glss_update_attempts_user_flatpaks_on_system_failure(self):
+        from glss import run
+        with patch("glss.subprocess.run", return_value=Mock(returncode=1)), patch(
+            "glss.update_flatpaks"
+        ) as flatpaks, patch("glss.request") as status:
+            with self.assertRaisesRegex(ValueError, "The system update failed"):
+                run("update")
+        flatpaks.assert_called_once_with("--user")
+        status.assert_not_called()
+
     def test_cli_uses_release_channel_display_names(self):
         from glss import FEATURES, show_status
 
@@ -430,6 +453,56 @@ class TransactionTests(unittest.TestCase):
                 with self.subTest(url=url), self.assertRaisesRegex(ValueError, "public channel"):
                     self.store.check_release()
             run.assert_not_called()
+
+    def test_manual_update_can_stage_an_upstream_nix_pin_when_enabled(self):
+        self.store.apply("patch", {"upstreamNixUpdates": True})
+        self.store.reboot()
+        upstream = read_json(SOURCE / "flake.lock")
+        pin = upstream["nodes"]["nixpkgs"]["locked"]
+        pin["rev"] = "1" * 40
+        pin["lastModified"] += 1
+        self.store.foreground = True
+        with patch("transactions.update_flatpaks"), patch.object(self.store, "check_release"), patch.object(
+            self.store, "upstream_nix_lock", return_value=upstream
+        ) as lookup:
+            self.store.apply("update-all", None)
+        lookup.assert_called_once_with(self.store.fake_lock)
+        self.assertTrue(self.store.view()["pending"])
+        self.store.reboot()
+        self.assertEqual(self.store.active_lock(self.store.active()), upstream)
+
+    def test_manual_update_skips_upstream_nix_when_disabled(self):
+        self.store.foreground = True
+        with patch("transactions.update_flatpaks"), patch.object(self.store, "check_release"), patch.object(
+            self.store, "upstream_nix_lock"
+        ) as lookup:
+            self.store.apply("update-all", None)
+        lookup.assert_not_called()
+        self.assertFalse(self.store.view()["pending"])
+
+    def test_full_update_updates_flatpaks_when_glacier_is_current(self):
+        with patch("transactions.update_flatpaks") as flatpaks, patch.object(
+            self.store, "check_release"
+        ) as ota:
+            self.store.apply("update-all", None)
+
+        flatpaks.assert_called_once_with("--system")
+        ota.assert_called_once_with()
+        self.assertEqual(self.store.view()["status"]["stage"], "idle")
+        self.assertFalse(self.store.view()["pending"])
+
+    def test_full_update_preserves_pending_system_generation(self):
+        self.store.apply("patch", {"autoLogin": False})
+        pending = self.store.journal.read_bytes()
+        with patch("transactions.update_flatpaks") as flatpaks, patch.object(
+            self.store, "check_release"
+        ) as ota:
+            self.store.apply("update-all", None)
+
+        flatpaks.assert_called_once_with("--system")
+        ota.assert_not_called()
+        self.assertEqual(self.store.journal.read_bytes(), pending)
+        self.assertEqual(self.store.view()["status"]["stage"], "scheduled")
 
     def test_empty_https_channel_reports_no_update(self):
         self.store.channel_config.parent.mkdir()

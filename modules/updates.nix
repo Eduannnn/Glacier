@@ -5,14 +5,14 @@ let
     inherit pkgs;
     name = "nixos-user-settings";
     entry = ../apps/backend.py;
-    files = [ ../apps/transactions.py ../apps/release_source.py ];
-    tools = with pkgs; [ coreutils curl nix openssl polkit procps systemd ];
+    files = [ ../apps/transactions.py ../apps/release_source.py ../apps/flatpak_updates.py ];
+    tools = (with pkgs; [ coreutils curl nix openssl polkit procps systemd ]) ++ [ config.services.flatpak.package ];
   };
   terminalUpdater = pkgs.writeShellScript "glacier-terminal-update" ''
     [ "$#" -eq 1 ] || exit 2
     case "$1" in
       check) exec ${lib.getExe backend} check-update --foreground ;;
-      update) exec ${lib.getExe backend} update --foreground ;;
+      update) exec ${lib.getExe backend} update-all --foreground ;;
       *) exit 2 ;;
     esac
   '';
@@ -20,7 +20,8 @@ let
     inherit pkgs;
     name = "steamos-update";
     entry = ../apps/steam-update.py;
-    files = [ ../apps/client.py ];
+    files = [ ../apps/client.py ../apps/flatpak_updates.py ];
+    tools = [ config.services.flatpak.package ];
   };
   firmwareCheck = pkgs.writeShellScript "steam-firmware-check" ''
     # Steam checks for Steam Deck firmware alongside the OS. This PC has no Deck firmware provider.
@@ -42,8 +43,8 @@ let
     inherit pkgs;
     name = "glss";
     entry = ../apps/glss.py;
-    files = [ ../apps/client.py ];
-    tools = with pkgs; [ coreutils fzf polkit power-profiles-daemon systemd xdg-utils ];
+    files = [ ../apps/client.py ../apps/flatpak_updates.py ];
+    tools = (with pkgs; [ coreutils fzf polkit power-profiles-daemon systemd xdg-utils ]) ++ [ config.nix.package config.services.flatpak.package ];
   }).overrideAttrs {
     postInstall = ''
       substituteInPlace "$out/libexec/main.py" \

@@ -16,6 +16,7 @@
     "ssh": {"type": "boolean", "default": false},
     "lutris": {"type": "boolean", "default": false},
     "vlc": {"type": "boolean", "default": false},
+    "upstreamNixUpdates": {"type": "boolean", "default": false},
     "automaticUpdates": {"type": "boolean", "default": false},
     "autoLogin": {"type": "boolean"},
     "defaultSession": {"enum": ["gaming", "desktop"]},

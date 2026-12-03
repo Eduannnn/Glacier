@@ -10,6 +10,7 @@ import tty
 from contextlib import contextmanager
 
 from client import CHANNEL_LABELS, available_update, request, restart
+from flatpak_updates import update as update_flatpaks
 from preferences import FIELDS, validate
 
 FEATURES = {
@@ -25,7 +26,7 @@ ACTIONS = (
     ("restore-gamemode-shortcut", "Restore Gaming Mode shortcut",
      "Put Return to Gaming Mode back on the Plasma desktop", ("restore-gamemode-shortcut",)),
     ("check", "Check for updates", "Check the current signed OTA channel", ("check",)),
-    ("update", "Install an update", "Check the signed OTA channel and show build progress in this terminal", ("update",)),
+    ("update", "Install an update", "Update Glacier, Flatpaks and personal Nix packages", ("update",)),
     ("channel", "Change update channel", "Choose Glacier Stable or Glacier Pre-release", ("channel", None)),
     ("reboot", "Reboot Glacier", "Restart the system and activate any prepared generation", ("reboot",)),
     ("pending", "Pending changes", "Show a staged generation and its preferences", ("pending",)),
@@ -192,9 +193,24 @@ def run(action, target=None):
     elif action in ("reboot", "restart"):
         with terminal_auth():
             restart()
-    elif action in ("check", "update"):
-        subprocess.run(["/run/wrappers/bin/pkexec", "glacier-terminal-update", action], check=True)
-        if action == "update":
+    elif action == "check":
+        subprocess.run(["/run/wrappers/bin/pkexec", "glacier-terminal-update", "check"], check=True)
+    elif action == "update":
+        system = subprocess.run(["/run/wrappers/bin/pkexec", "glacier-terminal-update", "update"])
+        failures = ["The system update failed."] if system.returncode else []
+        print("Updating user Flatpak apps and runtimes…", flush=True)
+        try:
+            update_flatpaks("--user")
+        except ValueError as error:
+            failures.append(str(error))
+        print("Updating packages in your Nix profile…", flush=True)
+        try:
+            subprocess.run(["nix", "profile", "upgrade", "--all"], check=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            failures.append(f"Personal Nix package updates failed: {error}")
+        if failures:
+            raise ValueError(" ".join(failures))
+        if request("status")["pending"]:
             update_done()
     elif action == "pending":
         print_pending(request("status"))
