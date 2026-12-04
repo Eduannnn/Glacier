@@ -16,7 +16,7 @@ let
             sharedDirectories = lib.mkForce { };
             cores = 3;
             memorySize = 3072;
-            diskSize = 24576;
+            diskSize = 65536;
             graphics = false;
           };
           systemPreferences.detectedGraphics = lib.mkForce "mesa";

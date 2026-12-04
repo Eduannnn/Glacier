@@ -29,7 +29,7 @@ in pkgs.testers.runNixOSTest {
       mountHostNixStore = false;
       cores = 3;
       memorySize = 3072;
-      diskSize = 24576;
+      diskSize = 65536;
     };
     environment.systemPackages = [ pkgs.python3 pkgs.attr pkgs.jq ];
     boot.initrd.availableKernelModules = [ "virtio_pci" "virtio_blk" ];
