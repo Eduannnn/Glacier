@@ -16,6 +16,7 @@
     "ssh": {"type": "boolean", "default": false},
     "lutris": {"type": "boolean", "default": false},
     "vlc": {"type": "boolean", "default": false},
+    "selinuxMode": {"enum": ["disabled", "permissive"], "default": "disabled"},
     "upstreamNixUpdates": {"type": "boolean", "default": false},
     "automaticUpdates": {"type": "boolean", "default": false},
     "autoLogin": {"type": "boolean"},

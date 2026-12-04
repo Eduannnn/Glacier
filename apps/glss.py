@@ -32,6 +32,7 @@ ACTIONS = (
     ("reboot", "Reboot Glacier", "Restart the system and activate any prepared generation", ("reboot",)),
     ("pending", "Pending changes", "Show a staged generation and its preferences", ("pending",)),
     ("rollback", "Rollback a generation", "Choose an earlier generation for the next reboot", ("rollback", None)),
+    ("selinux", "SELinux mode", "Choose Disabled or experimental Permissive at next boot", ("selinux", None)),
     ("status", "System information", "Show kernel, generation, release and feature status", ("status",)),
     ("reset", "Reset preferences", "Restore defaults and keep personal data", ("reset",)),
     ("power", "Change performance profile", "Use the system's native power profile service", ("power", None)),
@@ -173,6 +174,7 @@ def show_status(view):
     print(f"Generation {view['current']} · NixOS pin {view['release'][:12]}")
     channel = view.get("osUpdateChannel")
     print(f"OS channel: {CHANNEL_LABELS.get(channel, 'unconfigured')}")
+    print(f"SELinux: {view.get('selinuxMode', 'unknown').capitalize()}")
     for key, title, _ in FEATURES.values():
         print(f"{title}: {'enabled' if view['settings'][key] else 'disabled'}")
     if available_update(view):
@@ -238,6 +240,10 @@ def run(action, target=None):
                 raise ValueError("No earlier system generation is available.")
             target = max(item["number"] for item in earlier)
         mutate("rollback", target)
+    elif action == "selinux":
+        target = target or pick([("disabled", "Disabled"), ("permissive", "Permissive (experimental)")], "SELinux")
+        if target:
+            mutate("patch", {"selinuxMode": target})
     elif action == "power":
         target = target or pick([(name, title) for name, title in (
             ("balanced", "Balanced"), ("performance", "Performance"), ("power-saver", "Power Saver")
@@ -293,6 +299,8 @@ def main(argv=None):
             command.add_argument("target", choices=("stable", "beta"))
         elif name == "rollback":
             command.add_argument("target", type=int, nargs="?")
+        elif name == "selinux":
+            command.add_argument("target", choices=FIELDS["selinuxMode"]["enum"], nargs="?")
         elif name == "power":
             command.add_argument("target", choices=("balanced", "performance", "power-saver"))
     commands.add_parser("restart", help="alias for reboot")

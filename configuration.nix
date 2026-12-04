@@ -1,5 +1,10 @@
 { config, lib, pkgs, ... }:
-{
+let
+  settings = if builtins.pathExists ./candidate-settings.json
+    then builtins.fromJSON (builtins.readFile ./candidate-settings.json)
+    else { };
+  permissive = (settings.selinuxMode or "disabled") == "permissive";
+in {
   imports = [
     ./hardware-configuration.nix
     ./modules/user-settings.nix
@@ -13,7 +18,8 @@
     ./modules/audio.nix
     ./modules/updates.nix
     ./modules/decky.nix
-  ] ++ lib.optional (builtins.pathExists ./site/default.nix) ./site/default.nix;
+  ] ++ lib.optional permissive ./modules/selinux.nix
+    ++ lib.optional (builtins.pathExists ./site/default.nix) ./site/default.nix;
 
   system.stateVersion = "26.05";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];

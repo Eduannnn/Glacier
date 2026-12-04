@@ -24,6 +24,7 @@ let
     vlc = false;
     swapGiB = schema.properties.swapGiB.default;
     automaticUpdates = false;
+    selinuxMode = schema.properties.selinuxMode.default;
     upstreamNixUpdates = schema.properties.upstreamNixUpdates.default;
     defaultSession = "gaming";
     graphicsDriver = "auto";

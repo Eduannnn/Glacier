@@ -95,6 +95,15 @@ class FakeSystem(Store):
 
 
 class PreferencesTests(unittest.TestCase):
+    def test_selinux_mode_choices(self):
+        self.assertEqual(validate({"selinuxMode": "permissive"})["selinuxMode"], "permissive")
+        self.assertEqual(validate({"selinuxMode": "disabled"})["selinuxMode"], "disabled")
+        with self.assertRaises(ValueError):
+            validate({"selinuxMode": "enforcing"})
+        with patch("glss.mutate") as apply:
+            self.assertEqual(glss_main(["selinux", "permissive"]), 0)
+        apply.assert_called_once_with("patch", {"selinuxMode": "permissive"})
+
     def test_glss_check_displays_available_release_without_running_admin_helper(self):
         from glss import UPDATE_CHECK_TIMEOUT, run
 
@@ -550,6 +559,35 @@ class TransactionTests(unittest.TestCase):
         ota.assert_not_called()
         self.assertEqual(self.store.journal.read_bytes(), pending)
         self.assertEqual(self.store.view()["status"]["stage"], "scheduled")
+
+    def test_selinux_requires_uefi_before_staging(self):
+        self.assertEqual(self.store.view()["settings"]["selinuxMode"], "disabled")
+        with patch.object(self.store, "build") as build:
+            with self.assertRaisesRegex(ValueError, "UEFI boot trial"):
+                self.store.apply("patch", {"selinuxMode": "permissive"})
+        build.assert_not_called()
+        self.assertFalse(self.store.view()["pending"])
+
+    def test_selinux_mode_is_boot_bound_and_running_status_comes_from_kernel(self):
+        enforce = self.store.root / "enforce"
+        def run(*args, **kwargs):
+            if args[0] != "bootctl":
+                return FakeSystem.run(self.store, *args, **kwargs)
+        with patch("transactions.SELINUX_ENFORCE", enforce), patch.object(
+            self.store, "supports_boot_trial", return_value=True
+        ), patch.object(self.store, "run", side_effect=run), patch.object(self.store, "activate") as activate:
+            self.store.apply("patch", {"selinuxMode": "permissive"})
+            before = self.store.view()
+            self.assertTrue(before["pending"])
+            self.assertEqual(before["pendingSettings"]["selinuxMode"], "permissive")
+            self.assertEqual(before["selinuxMode"], "disabled")
+            enforce.write_text("0")
+            self.store.reboot()
+            after = self.store.view()
+            self.assertFalse(after["pending"])
+            self.assertEqual(after["selinuxMode"], "permissive")
+            self.assertEqual(after["settings"]["selinuxMode"], "permissive")
+        activate.assert_not_called()
 
     def test_empty_https_channel_reports_no_update(self):
         self.store.channel_config.parent.mkdir()

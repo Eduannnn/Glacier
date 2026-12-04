@@ -23,6 +23,7 @@ PROFILE = Path("/nix/var/nix/profiles/system")
 RECOVERY_MARKER = Path("/run/glacier-boot-recovery")
 BOOTED = Path("/run/booted-system")
 CURRENT = Path("/run/current-system")
+SELINUX_ENFORCE = Path("/sys/fs/selinux/enforce")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 SYSTEM_PATH = re.compile(r"/nix/store/[0-9a-z]{32}-nixos-system-[^/\n]+")
 GENERATION_LIMIT = 10
@@ -183,6 +184,7 @@ class Store:
         defaults = {
             "hostname": "nixos", "timezone": "Etc/UTC", "locale": "en_US.UTF-8", "keyboard": "us",
             "bluetooth": True, "sunshine": False, "automaticUpdates": False, "upstreamNixUpdates": False, "autoLogin": True,
+            "selinuxMode": FIELDS["selinuxMode"]["default"],
             "swapGiB": FIELDS["swapGiB"]["default"],
             "decky": False, "ssh": False, "lutris": False, "vlc": False,
             "defaultSession": "gaming", "graphicsDriver": "auto", "adaptiveSync": False, "performanceEpp": False,
@@ -362,7 +364,14 @@ class Store:
         effective = active / "effective-preferences.json"
         verified = read_json(self.verified) if self.verified.is_file() else {}
         verified_number = verified.get("generation")
+        try:
+            selinux = {"0": "permissive", "1": "enforcing"}.get(SELINUX_ENFORCE.read_text().strip(), "unknown")
+        except FileNotFoundError:
+            selinux = "disabled"
+        except OSError:
+            selinux = "unknown"
         return {
+            "selinuxMode": selinux,
             "latestVerifiedGeneration": verified_number
                 if str(entries.get(verified_number)) == verified.get("system") else None,
             "settings": dict(self.defaults(), **self.snapshot(active))
@@ -805,6 +814,9 @@ class Store:
                 self.commit(active, self.number_for(active))
                 self.status("idle", "The running generation already matches those settings.")
                 return
+
+            if settings.get("selinuxMode") == "permissive" and not self.supports_boot_trial():
+                raise ValueError("Experimental SELinux requires a UEFI boot trial so Glacier can restore the previous generation.")
 
             changed = {key for key in current.keys() | settings.keys() if current.get(key) != settings.get(key)}
             wants_live = not previous and operation in {"apply", "patch"} and changed <= LIVE_PREFERENCES

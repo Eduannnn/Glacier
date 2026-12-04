@@ -73,12 +73,13 @@ class Preferences(QWidget):
         main.addWidget(self.pages, 1)
 
         groups = {
-            "System": ("hostname", "timezone", "locale", "keyboard", "bluetooth", "ssh", "swapGiB"),
+            "System": ("hostname", "timezone", "locale", "keyboard", "bluetooth", "ssh", "swapGiB", "selinuxMode"),
             "Gaming and display": ("autoLogin", "defaultSession", "graphicsDriver", "adaptiveSync", "performanceEpp"),
             "Apps and services": ("decky", "sunshine", "lutris", "vlc", "automaticUpdates", "upstreamNixUpdates"),
         }
         labels = {
             "swapGiB": "Swap size",
+            "selinuxMode": "SELinux mode",
             "hostname": "Hostname", "timezone": "Time zone", "locale": "Language",
             "keyboard": "Keyboard layout", "bluetooth": "Bluetooth service",
             "decky": "Decky Loader", "ssh": "SSH server",
@@ -218,6 +219,13 @@ class Preferences(QWidget):
             control.setSuffix(" GiB")
             control.setSpecialValueText("Disabled")
             control.setToolTip("Takes effect after restarting Glacier.")
+        elif key == "selinuxMode":
+            control = QComboBox()
+            control.addItem("Disabled", "disabled")
+            control.addItem("Permissive (experimental)", "permissive")
+            control.setToolTip("Requires a restart. Permissive logs policy violations without blocking access.")
+            self.selinux_status = QLabel()
+            form.addRow("Running SELinux mode", self.selinux_status)
         elif key == "timezone" or "enum" in field:
             control = QComboBox()
             control.setEditable(key == "timezone")
@@ -307,6 +315,7 @@ class Preferences(QWidget):
             self.channels.setCurrentIndex(self.channels.findData(result.get("osUpdateChannel")))
         previous = self.current
         self.current = result
+        self.selinux_status.setText(result.get("selinuxMode", "unknown").capitalize())
         generation = result["current"]
         snapshot = (generation, result.get("pendingGeneration"))
         if self.loaded != snapshot:
@@ -358,7 +367,7 @@ class Preferences(QWidget):
         if isinstance(widget, QSpinBox):
             return widget.value()
         if isinstance(widget, QComboBox):
-            return widget.currentText()
+            return widget.currentData() if key == "selinuxMode" else widget.currentText()
         return widget.text()
 
     def editable_settings(self, status):
@@ -377,6 +386,8 @@ class Preferences(QWidget):
                 widget.setChecked(value)
             elif isinstance(widget, QSpinBox):
                 widget.setValue(value)
+            elif key == "selinuxMode":
+                widget.setCurrentIndex(widget.findData(value))
             elif isinstance(widget, QComboBox):
                 widget.setCurrentText(value)
             else:
