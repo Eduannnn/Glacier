@@ -1,42 +1,34 @@
+<p align="center">
+  <img src="modules/glacier-icon.svg" alt="" width="108">
+</p>
+
 # Glacier
 
-An x86-64 UEFI installer and NixOS 26.05 system that starts Valve's Steam Gamepad UI in a standalone Gamescope session. KDE Plasma provides Desktop Mode. Glacier Settings prepares native NixOS system generations, and the Linux account password authorises privileged changes.
+**NixOS for PC gaming.**
 
-- [Build and verify the ISO](docs/build.md)
-- [Install and use the system](docs/install.md)
-- [Recover a previous system or reset preferences](docs/recovery.md)
-- [Upstream integrations and known limitations](docs/integrations.md)
-- [Verification results](docs/verification.md)
+Glacier boots your PC straight into **Steam Game Mode** so you can browse your library and launch games with a controller. Switch to **KDE Plasma Desktop Mode** when you want a full desktop, then jump back into Steam when you’re ready to play.
 
-The installer bundles the base Mesa and NVIDIA open-driver system closures. First Steam sign-in, Steam client updates, additional Flatpaks and some installation configurations need internet access. The update interface uses a maintainer-staged lock or a configured signed release channel.
+[Visit glacieros.org](https://glacieros.org/) · [Get Glacier](https://glacieros.org/#get-glacier) · [Check hardware support](docs/verification.md)
 
-## Release versions
+## What you get
 
-Glacier uses [Semantic Versioning](https://semver.org/). Git tags have a leading
-`v`. Glacier Settings and `glss status` display the release version.
+- **Steam Game Mode.** Play from the couch with Steam’s controller-friendly interface, powered by Gamescope.
+- **A full KDE Plasma desktop.** Browse the web, manage files and install desktop apps with Discover and Flatpak.
+- **Glacier Settings and GLSS.** Manage system preferences, optional features such as Decky Loader, and updates from the desktop or terminal.
+- **Bootable system generations.** An update prepares a new generation for your next restart. If you run into trouble, you can start an earlier generation and keep your personal files and game saves.
 
-| Change | Version rule |
+## Get started
+
+Glacier targets **x86-64 PCs with UEFI**. Check the hardware verification notes for graphics support, then visit the website for the installer options. Installing uses the entire drive you select, so back up any files you want to keep before starting.
+
+| I want to… | Where to go |
 | --- | --- |
-| Bug fix, security fix, or packaging correction | Increment PATCH, for example `0.1.0 → 0.1.1`. |
-| Backward-compatible feature | Increment MINOR and reset PATCH, for example `0.1.1 → 0.2.0`. |
-| Breaking compatibility change | Before 1.0, increment MINOR and document the break. From 1.0 onward, increment MAJOR and reset MINOR and PATCH. |
-| Beta build | Append `-beta.N` to the target release. Increment N for each signed Beta and start at 1 when the target version changes. |
-| Stable release | Publish the approved, tested source under the target version without the Beta suffix. For example, `0.1.0-beta.14 → 0.1.0`. |
+| Install Glacier or switch between Steam and the desktop | [Installation and everyday use](docs/install.md) |
+| Build and verify an installer image | [ISO build guide](docs/build.md) |
+| Use GLSS, roll back or troubleshoot startup | [Recovery and troubleshooting](docs/recovery.md) |
+| Learn how Glacier integrates with upstream projects | [Integrations and known limitations](docs/integrations.md) |
+| See what has shipped | [GitHub releases](https://github.com/Eduannnn/Glacier/releases) |
 
-Keep each published tag immutable. The signed OTA sequence orders updates independently
-of the version label. A Stable release needs a newer signed source sequence than the
-Beta it replaces. NixOS generation numbers identify local boot entries for rollback.
-Several generations can run the same Glacier release.
+## Built with
 
-## Repository layout
-
-| Location | Purpose |
-| --- | --- |
-| `flake.nix` and `flake.lock` | Pin nixpkgs and define the installed systems and ISO. |
-| `configuration.nix`, `hardware-configuration.nix` and `modules/` | Define the operating system and translate supported preferences into NixOS options. |
-| `schema/` | JSON schema and shared validation and migration logic. |
-| `installer/` | NixOS live media configuration and an installer built around `nixos-install`. |
-| `apps/` | Ordinary-user Qt application, Polkit-gated local service and boot transaction manager. |
-| `tests/` | Settings and generation transaction tests. |
-
-The installed configuration lives in `/etc/nixos`. The root-owned settings directory is `/var/lib/user-settings/`. Main Linux account, disk UUIDs and installer selections are stored in `/etc/nixos/installation.json`. A candidate build uses a private copy of the flake with a validated JSON snapshot. The NixOS generation embeds that snapshot and the release lock in its immutable store output.
+Glacier builds on [NixOS](https://nixos.org/), [KDE Plasma](https://kde.org/plasma-desktop/), and Valve’s [Steam](https://store.steampowered.com/) and [Gamescope](https://github.com/ValveSoftware/gamescope). This repository contains Glacier’s system configuration, installer, settings app, GLSS and tests. If you find a bug, include your hardware, the output of `glss status` and how to reproduce it. [Report an issue](https://github.com/Eduannnn/Glacier/issues)
