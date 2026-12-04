@@ -28,6 +28,7 @@ in {
       "steam" "steam-unwrapped" "steam-original" "steam-runtime"
       "nvidia-x11" "nvidia-kernel-modules" "nvidia-settings" "nvidia-persistenced"
     ];
+  boot.kernelPackages = lib.mkDefault pkgs.linuxPackages_latest;
   boot.kernelPatches = [{
     name = "dell-g5-5090-platform-profile";
     patch = ./modules/dell-g5-5090-platform-profile.patch;

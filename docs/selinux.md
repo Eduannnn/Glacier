@@ -19,7 +19,7 @@ revision and content hash. It keeps Glacier's NixOS 26.05 lock format,
 uses SELinux-capable PAM and OpenSSH recipes, and builds policy and file
 contexts into the selected generation. SENix requires its FUSE backport
 on the Glacier kernels older than 7.4. Disabled generations continue
-using Glacier's ordinary initrd and kernel configuration.
+using Glacier's ordinary initrd with the latest stable kernel available from the pinned package set.
 
 The SELinux initrd loads the generation's policy before switching root.
 SENix uses a per-path labelling overlay for the Nix store and SELinux
