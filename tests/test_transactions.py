@@ -226,7 +226,7 @@ class ProtocolTests(unittest.TestCase):
         req.request.getsockopt.assert_not_called()
         self.assertEqual(req.server.operation_lock.release.call_count, 2)
 
-    def test_steam_install_requires_admin_authorisation(self):
+    def test_steam_install_uses_only_noninteractive_update_authorisation(self):
         req = object.__new__(Request)
         req.request = Mock()
         req.request.getsockopt.return_value = struct.pack("3i", 42, 1000, 1000)
@@ -234,8 +234,20 @@ class ProtocolTests(unittest.TestCase):
         with patch.object(socket, "SO_PEERCRED", 17, create=True), patch("backend.authorised", return_value=False) as polkit:
             with self.assertRaisesRegex(ValueError, "authorisation"):
                 req.process({"operation": "steam-update"})
-        polkit.assert_called_once_with(42, 1000)
+        polkit.assert_called_once_with(42, 1000, "org.nixos.user-settings.install-signed-update", interactive=False)
         req.server.operation_lock.acquire.assert_not_called()
+
+    def test_authorised_steam_install_starts_the_standard_update_transaction(self):
+        req = object.__new__(Request)
+        req.request = Mock()
+        req.request.getsockopt.return_value = struct.pack("3i", 42, 1000, 1000)
+        req.server = Mock()
+        with (patch.object(socket, "SO_PEERCRED", 17, create=True),
+              patch("backend.authorised", return_value=True),
+              patch("backend.threading.Thread") as worker):
+            self.assertEqual(req.process({"operation": "steam-update"}), {"accepted": True})
+        worker.assert_called_once_with(target=req.server.start_job, args=("update-all", None), daemon=True)
+        worker.return_value.start.assert_called_once_with()
 
     def test_mutation_is_rejected_before_state_access_when_polkit_denies_it(self):
         req = object.__new__(Request)
