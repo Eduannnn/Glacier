@@ -25,7 +25,7 @@ if [[ "$mode" == gaming ]]; then
             ln -s -T -- /run/current-system/sw/share/glacier/glacier-startup.webm "$movies/glacier-startup.webm" || true
         fi
     fi
-    systemd-cat --identifier=steam-gaming-mode steam-gamescope || true
+    systemd-cat --identifier=steam-gaming-mode "$STEAM_GAMESCOPE" || true
     if [[ -r "$state/request" ]]; then
         exit 0
     fi

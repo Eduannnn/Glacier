@@ -35,10 +35,25 @@ let
       -filter_complex '[0:v][1:v]overlay=(W-w)/2:(H-h)/2,fade=in:0:12,fade=out:48:12' \
       -t 2 -an -c:v libvpx-vp9 -pix_fmt yuv420p "$out/share/glacier/glacier-startup.webm"
   '';
+  gamescope = config.programs.steam.gamescopeSession;
+  gameMode = pkgs.writeShellScript "glacier-steam-gamescope" ''
+    export PATH=${lib.makeBinPath [ config.programs.steam.package config.programs.gamescope.package ]}:$PATH
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (key: value: "export ${key}=${value}") gamescope.env)}
+    exec gamescope --steam ${toString gamescope.args} -- ${gameModeClient} ${toString gamescope.steamArgs}
+  '';
+  gameModeClient = pkgs.writeShellScript "glacier-gaming-session-client" ''
+    # Start inside Gamescope so the agent inherits its Xwayland display and
+    # the same login session as Steam. Plasma runs its own agent.
+    QT_QPA_PLATFORM=xcb ${pkgs.kdePackages.polkit-kde-agent-1}/libexec/polkit-kde-authentication-agent-1 &
+    agent=$!
+    trap 'kill "$agent" 2>/dev/null || true; wait "$agent" 2>/dev/null || true' EXIT
+    steam "$@"
+  '';
   dispatcher = pkgs.writeShellApplication {
     name = "graphical-session";
     runtimeInputs = with pkgs; [ coreutils systemd procps ];
     text = ''
+      export STEAM_GAMESCOPE=${gameMode}
       export SESSION_DEFAULT=${lib.escapeShellArg preferences.defaultSession}
       export RESTORE_GAMEMODE_SHORTCUT=${lib.getExe restoreShortcut}
       export PLASMA_WAYLAND=${lib.getExe' pkgs.kdePackages.plasma-workspace "startplasma-wayland"}
