@@ -1,5 +1,15 @@
 { config, lib, pkgs, ... }:
 let
+  # Use Glacier's nixpkgs revision for Helium's runtime libraries and Qt.
+  # Keep the browser's source pin separate from the OTA's nixpkgs-only lock.
+  heliumFlake = builtins.getFlake "github:schembriaiden/helium-browser-nix-flake/77fc1936850b4cf2f10275bbbbe237b445e32d55?narHash=sha256-LoAUS%2BcHY3js9oXsEUY6C105Ky%2BuSOu%2BXAWAL8lo%2BHc%3D";
+  heliumOutputs = (import "${heliumFlake.outPath}/flake.nix").outputs {
+    self = heliumFlake;
+    nixpkgs = pkgs.path;
+    inherit (heliumFlake.inputs) utils;
+  };
+  helium = heliumOutputs.packages.${pkgs.stdenv.hostPlatform.system}.helium;
+
   recoveryNotice = pkgs.writeShellScript "glacier-recovery-notice" ''
     test -r /run/glacier-boot-recovery || exit 0
     state="''${XDG_STATE_HOME:-$HOME/.local/state}/nixos-graphical-session/$(cat /proc/sys/kernel/random/boot_id)"
@@ -111,15 +121,28 @@ in {
     '';
   };
   programs.kde-pim.enable = false;
+  xdg.mime.defaultApplications = lib.genAttrs [
+    "application/xhtml+xml"
+    "text/html"
+    "x-scheme-handler/http"
+    "x-scheme-handler/https"
+  ] (_: "helium.desktop");
+
+  # The installer evaluates the installed configuration again, including offline.
+  system.build.glacierHeliumSources = [
+    heliumFlake.outPath
+    heliumFlake.inputs.utils.outPath
+    heliumFlake.inputs.utils.inputs.systems.outPath
+  ];
+
   environment.plasma6.excludePackages = with pkgs.kdePackages; [
     elisa
     kate
     khelpcenter
     plasma-workspace-wallpapers
   ];
-  environment.systemPackages = [ glacierAppearance ] ++ (with pkgs; [
+  environment.systemPackages = [ glacierAppearance helium ] ++ (with pkgs; [
     bazaar
-    firefox
     kdePackages.dolphin
     kdePackages.konsole
     kdePackages.systemsettings
