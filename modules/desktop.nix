@@ -74,10 +74,13 @@ in {
 
   # KDE bug 522477: a crash during session teardown can activate DrKonqi
   # before a graphical session exists, making the crash reporter itself abort.
-  environment.etc."systemd/user/drkonqi-coredump-launcher@.service.d/10-glacier-graphical-session.conf".text = ''
-    [Unit]
-    Requisite=graphical-session.target
-  '';
+  systemd.user.units."drkonqi-coredump-launcher@.service" = {
+    overrideStrategy = "asDropin";
+    text = ''
+      [Unit]
+      Requisite=graphical-session.target
+    '';
+  };
 
   # Keep the upstream Plasma shell in one package so the locker can validate its QML paths.
   systemd.user.services.glacier-plasma-launcher-icon = {
