@@ -22,7 +22,8 @@
             ]);
           };
           inherit nixpkgs;
-          closures = map (x: x.config.system.build.toplevel) [ installed nvidia ];
+          closures = map (x: x.config.system.build.toplevel) [ installed nvidia ]
+            ++ installed.config.system.build.glacierHeliumSources;
         };
         modules = [ ./installer/iso.nix ];
       };
