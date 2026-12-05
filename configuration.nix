@@ -13,6 +13,14 @@ in {
     ./modules/gaming.nix
     ./modules/performance-epp.nix
     ./modules/desktop.nix
+    ({ lib, ... }: {
+      # Keep Qt 6 and its plugins on the same cached nixpkgs package set.
+      nixpkgs.overlays = lib.mkAfter [
+        (final: prev:
+          let pristine = import prev.path { inherit (prev.stdenv.hostPlatform) system; };
+          in { inherit (pristine) qt6 qt6Packages; })
+      ];
+    })
     ./modules/fastfetch.nix
     ./modules/networking.nix
     ./modules/audio.nix
