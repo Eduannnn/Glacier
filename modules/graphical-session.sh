@@ -35,5 +35,8 @@ if [[ "$mode" == gaming ]]; then
 fi
 
 export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE
+# The user manager can survive Gaming Mode. Re-activate the portal on demand
+# after Plasma imports its display environment.
+systemctl --user stop xdg-desktop-portal.service || true
 "$RESTORE_GAMEMODE_SHORTCUT" >/dev/null || true
 exec "$PLASMA_WAYLAND"
