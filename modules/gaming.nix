@@ -79,6 +79,16 @@ in {
     ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*|nvme*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}=="*kyber*", ATTR{queue/scheduler}="kyber"
   '';
 
+  programs.gamescope.package = pkgs.gamescope.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [
+      # Report fullscreen state changes to XWayland clients waiting for them.
+      (pkgs.fetchurl {
+        url = "https://github.com/ValveSoftware/gamescope/commit/5f071dcc60d8f96b0ef80f7c5ef5d181a6309ff9.patch";
+        hash = "sha256-tIBv65qyyYCgEDK7rMCtnR/8pUFCO4ZeJTVBbOLtfvc=";
+      })
+    ];
+  });
+
   programs.steam = {
     enable = true;
     gamescopeSession = {
