@@ -8,19 +8,68 @@ let
 in {
   imports = [ senix.nixosModules.senix ];
 
-  # The 26.05 PAM and OpenSSH recipes predate their SELinux build flags. Use the pinned
-  # upstream recipes with Glacier's package set rather than changing the OS pin.
-  nixpkgs.overlays = lib.mkBefore [
-    (final: _: {
-      openssh = (final.callPackage "${senix.inputs.nixpkgs}/pkgs/tools/networking/openssh" { }).openssh;
-      linux-pam = final.callPackage "${senix.inputs.nixpkgs}/pkgs/by-name/li/linux-pam/package.nix" { };
-      restorecond = senix.inputs.nixpkgs.legacyPackages.${final.stdenv.hostPlatform.system}.restorecond;
-    })
+  nixpkgs.overlays = lib.mkMerge [
+    # The 26.05 PAM and OpenSSH recipes predate their SELinux build flags. Use the pinned
+    # upstream recipes with Glacier's package set rather than changing the OS pin.
+    (lib.mkBefore [
+      (final: _: {
+        openssh = (final.callPackage "${senix.inputs.nixpkgs}/pkgs/tools/networking/openssh" { }).openssh;
+        linux-pam = final.callPackage "${senix.inputs.nixpkgs}/pkgs/by-name/li/linux-pam/package.nix" { };
+        restorecond = senix.inputs.nixpkgs.legacyPackages.${final.stdenv.hostPlatform.system}.restorecond;
+      })
+    ])
+
+    (lib.mkAfter [
+      (final: prev:
+        let
+          policy = final.selinux-refpolicy.overrideAttrs (old: {
+            src = config.security.selinux.refpolicy.src;
+            buildPhase = "true";
+            installTargets = "install-headers";
+            postPatch = "patchShebangs support";
+            makeFlags = old.makeFlags ++ [
+              "SHELL=${final.bash}/bin/bash"
+              "NAME=targeted"
+              "TYPE=mcs"
+            ];
+          });
+        in {
+          flatpak = prev.flatpak.overrideAttrs (old: {
+            nativeBuildInputs = old.nativeBuildInputs ++ [
+              final.gnum4
+              final.checkpolicy
+              final.semodule-utils
+            ];
+            postPatch = (old.postPatch or "") + ''
+              policyMakefile=(${policy}/share/selinux/*/include/Makefile)
+              test "${"$"}{#policyMakefile[@]}" -eq 1
+              test -f "$policyMakefile"
+              cp ${./flatpak-selinux.te} selinux/flatpak.te
+              substituteInPlace meson.build selinux/build-selinux.sh \
+                --replace-fail /usr/share/selinux/devel/Makefile "$policyMakefile"
+            '';
+            preBuild = (old.preBuild or "") + ''
+              export MAKEFLAGS="${"$"}{MAKEFLAGS-} HEADERDIR=$(dirname ${policy}/share/selinux/*/include/Makefile) CHECKMODULE=${final.checkpolicy}/bin/checkmodule SEMOD_PKG=${final.semodule-utils}/bin/semodule_package"
+            '';
+          });
+        })
+    ])
   ];
 
   security.selinux = {
     enable = true;
     mode = "permissive";
+    modules.flatpak = {
+      interface.summary = "Flatpak system helper and user installation file types.";
+      typeEnforcement = builtins.readFile ./flatpak-selinux.te;
+      fileContext = {
+        storePaths.flatpak = [ pkgs.flatpak ];
+        rules = {
+          "@flatpak@/libexec/flatpak-system-helper" = "-- gen_context(system_u:object_r:flatpak_helper_exec_t,s0)";
+          "HOME_DIR/\\.local/share/flatpak(/.*)?" = "gen_context(system_u:object_r:flatpak_home_t,s0)";
+        };
+      };
+    };
   };
 
   # A failed policy load must prevent switch-root and leave the pending
@@ -32,6 +81,21 @@ in {
     after = [ "selinux-metafs.service" ];
     requires = [ "selinux-metafs.service" ];
     onFailure = [ "glacier-selinux-trial-recovery.service" ];
+    path = [ pkgs.e2fsprogs ];
+    script = lib.mkBefore ''
+      # NixOS marks this directory immutable, which also blocks security xattrs.
+      # Preserve the flag after SENix relabels the root, including on failure.
+      emptyDir=/sysroot/var/empty
+      if [ -d "$emptyDir" ] && [ ! -L "$emptyDir" ] &&
+        attributes=$(lsattr -d -- "$emptyDir" 2>/dev/null); then
+        case "''${attributes%% *}" in
+          *i*)
+            chattr -i -- "$emptyDir"
+            trap 'status=$?; chattr +i -- "$emptyDir" || exit 1; exit "$status"' EXIT
+            ;;
+        esac
+      fi
+    '';
     # Transient mounts and the early policy need time on an existing system
     # with a large home directory. Fail the trial if setup actually hangs.
     serviceConfig.TimeoutStartSec = "10min";

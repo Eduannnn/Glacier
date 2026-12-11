@@ -112,6 +112,14 @@ let
           <allow_active>no</allow_active>
         </defaults>
       </action>
+      <action id="org.nixos.user-settings.install-signed-update">
+        <description>Install updates from the configured Glacier channel in Steam</description>
+        <defaults>
+          <allow_any>no</allow_any>
+          <allow_inactive>no</allow_inactive>
+          <allow_active>no</allow_active>
+        </defaults>
+      </action>
     </policyconfig>
   '';
   sunshineShortcut = pkgs.makeDesktopItem {
@@ -131,7 +139,8 @@ in {
   security.polkit.adminIdentities = [ "unix-group:wheel" ];
   security.polkit.extraConfig = ''
     polkit.addRule(function(action, subject) {
-      if (action.id === "org.nixos.user-settings.steam-update" &&
+      if ((action.id === "org.nixos.user-settings.steam-update" ||
+           action.id === "org.nixos.user-settings.install-signed-update") &&
           subject.local && subject.active && subject.isInGroup("wheel")) {
         return polkit.Result.YES;
       }

@@ -1,6 +1,7 @@
 { pkgs, name, entry, files ? [], gui ? false, tools ? [] }:
 let
-  python = if gui then pkgs.python3.withPackages (p: [ p.pyqt6 ]) else pkgs.python3;
+  pristine = import pkgs.path { inherit (pkgs.stdenv.hostPlatform) system; };
+  python = if gui then pristine.python3.withPackages (p: [ p.pyqt6 ]) else pkgs.python3;
 in pkgs.stdenvNoCC.mkDerivation {
   inherit name;
   meta.mainProgram = name;

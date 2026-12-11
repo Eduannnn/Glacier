@@ -22,14 +22,15 @@ STEAM_ACTIONS = {
 LIMIT = 65536
 
 
-def authorised(pid, uid, action="org.nixos.user-settings.manage"):
+def authorised(pid, uid, action="org.nixos.user-settings.manage", *, interactive=True):
     if uid == 0:
         return True
     proc_stat = Path(f"/proc/{pid}/stat").read_text()
     start_time = proc_stat.rsplit(")", 1)[1].split()[19]
     result = subprocess.run([
         "pkcheck", "--action-id", action,
-        "--process", f"{pid},{start_time},{uid}", "--allow-user-interaction",
+        "--process", f"{pid},{start_time},{uid}",
+        *(("--allow-user-interaction",) if interactive else ()),
     ], stdin=subprocess.DEVNULL, timeout=120)
     return result.returncode == 0
 
@@ -86,10 +87,11 @@ class Request(socketserver.StreamRequestHandler):
             valid_payload = payload in ("stable", "beta") if operation == "steam-select-channel" else payload is None
             allowed = valid_payload and authorised(pid, uid, "org.nixos.user-settings.steam-update")
             operation = STEAM_ACTIONS[operation]
+        elif operation == "steam-update":
+            allowed = authorised(pid, uid, "org.nixos.user-settings.install-signed-update", interactive=False)
+            operation = "update-all"
         else:
             allowed = authorised(pid, uid)
-            if operation == "steam-update":
-                operation = "update-all"
         if not allowed:
             raise ValueError("Linux administrator authorisation is required.")
         if not self.server.operation_lock.acquire(blocking=False):

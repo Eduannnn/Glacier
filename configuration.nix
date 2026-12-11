@@ -18,7 +18,22 @@ in {
       nixpkgs.overlays = lib.mkAfter [
         (final: prev:
           let pristine = import prev.path { inherit (prev.stdenv.hostPlatform) system; };
-          in { inherit (pristine) qt6 qt6Packages; })
+          in {
+            inherit (pristine) qt6 qt6Packages;
+          } // lib.optionalAttrs permissive {
+            # Rosetta can stall these checks or miscompile Qt's regex JIT.
+            kdePackages = prev.kdePackages.overrideScope (_: kprev: {
+              knotifications = kprev.knotifications.overrideAttrs (old: {
+                env = (old.env or { }) // { QT_ENABLE_REGEXP_JIT = "0"; };
+              });
+            });
+            gjs = prev.gjs.overrideAttrs (old: {
+              checkPhase = lib.replaceStrings
+                [ "meson test --print-errorlogs" ]
+                [ "meson test --print-errorlogs --timeout-multiplier 4" ]
+                old.checkPhase;
+            });
+          })
       ];
     })
     ./modules/fastfetch.nix

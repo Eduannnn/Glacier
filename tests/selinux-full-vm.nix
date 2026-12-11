@@ -5,7 +5,7 @@ let
   glacier = builtins.getFlake ("path:" + toString source);
   system = glacier.nixosConfigurations.installed.extendModules {
     modules = [
-      ({ config, lib, modulesPath, ... }:
+      ({ config, lib, modulesPath, pkgs, ... }:
         let expected = config.systemPreferences.resolved.selinuxMode;
         in {
           imports = [ "${modulesPath}/virtualisation/qemu-vm.nix" ];
@@ -37,6 +37,14 @@ let
               ${if expected == "permissive" then ''
                 test "$(cat /sys/fs/selinux/enforce)" = 0
                 test "$(head -c 1 /sys/fs/selinux/policy | wc -c)" = 1
+                attributes=$(${lib.getExe' pkgs.e2fsprogs "lsattr"} -d -- /var/empty)
+                case "''${attributes%% *}" in
+                  *i*) ;;
+                  *)
+                    echo "/var/empty lost its immutable flag" >&2
+                    exit 1
+                    ;;
+                esac
               '' else ''
                 test ! -e /sys/fs/selinux/enforce
               ''}
