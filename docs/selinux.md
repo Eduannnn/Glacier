@@ -1,4 +1,4 @@
-# Experimental SELinux in Glacier 1.0.0-rc.3
+# Experimental SELinux in Glacier 1.0.0
 
 Disabled is the default for new and upgraded systems. To stage experimental
 Permissive mode, run `glss selinux permissive` or choose **Permissive
