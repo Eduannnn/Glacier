@@ -507,11 +507,19 @@ class Store:
             self.status("evaluating", "Evaluating the candidate settings…")
             self.run("nix", "eval", "--no-write-lock-file", "--raw", flake + ".drvPath", capture=True)
             self.status("building", "Building and verifying the candidate system…")
-            target = self.run(
-                "nix", "build", *(("--print-build-logs",) if self.foreground else ()),
-                "--no-write-lock-file", "--out-link", str(self.candidate_root),
-                "--print-out-paths", flake, capture=True,
-            ).strip()
+            build_helper = os.environ.get("GLACIER_NIX_BUILD")
+            build_command = [build_helper] if build_helper else ["nix", "build"]
+            try:
+                target = self.run(
+                    *build_command, *(("--print-build-logs",) if self.foreground else ()),
+                    "--no-write-lock-file", "--out-link", str(self.candidate_root),
+                    "--print-out-paths", flake, capture=True,
+                ).strip()
+            except subprocess.CalledProcessError as error:
+                raise ValueError(
+                    "Nix could not build the candidate generation. "
+                    "See journalctl -u nixos-user-settings for details, then retry the update."
+                ) from error
         return checked_system(Path(target))
 
     def commit(self, system, number):
@@ -726,6 +734,8 @@ class Store:
                 self.status("idle", "The restart change was cancelled.")
                 return
             previous = read_json(self.journal) if self.journal.exists() else None
+            if operation == "automatic-update" and previous:
+                return
             full_update = operation == "update-all"
             if full_update:
                 self.status("updating-flatpaks", "Updating system Flatpak apps and runtimes…")

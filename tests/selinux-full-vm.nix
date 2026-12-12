@@ -40,6 +40,13 @@ let
               ${if expected != "disabled" then ''
                 test "$(cat /sys/fs/selinux/enforce)" = ${kernelMode.${expected}}
                 test "$(head -c 1 /sys/fs/selinux/policy | wc -c)" = 1
+                # The Flatpak helper is outside SENix's early systemd and kernel
+                # module relabel paths and needs its policy-specific store label.
+                helperContext=$(
+                  ${lib.getExe' pkgs.attr "getfattr"} --only-values -n security.selinux \
+                    ${pkgs.flatpak}/libexec/flatpak-system-helper | tr -d '\000'
+                )
+                test "$helperContext" = system_u:object_r:flatpak_helper_exec_t:s0
                 attributes=$(${lib.getExe' pkgs.e2fsprogs "lsattr"} -d -- /var/empty)
                 case "''${attributes%% *}" in
                   *i*) ;;

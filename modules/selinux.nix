@@ -5,6 +5,41 @@ let
     "github:Naxdy/SENix/1f046a451e5fa3e2fb963dc1ad97c7954c25f4a8"
     + "?narHash=sha256-VOBdueyyD5CkutzgSjhlLTSKK06LGX8H1tcyU8Az1kQ%3D"
   );
+  plymouth = "${config.boot.plymouth.package}/bin/plymouth";
+  # Keep SENix's early policy load, cgroup seeding and activation marker.
+  # Fail evaluation on drift instead of silently losing a labelling pass.
+  upstream = (senix.nixosModules.senix { inherit config lib pkgs; })
+    .config.content.boot.initrd.systemd.services.selinux-init.script;
+  rootPass = ''setfiles -r /sysroot -F "$fc" /sysroot -e /sysroot/nix/store'';
+  stagedInit =
+    assert lib.hasInfix rootPass upstream;
+    assert lib.hasInfix "sleep 1" upstream;
+    lib.replaceStrings [ "sleep 1" rootPass "setfiles -F" "setfiles -r" "echo \"seeding cgroup labels...\"" ] [
+      # Type=notify already gates this job on an operational MetaFS mount.
+      "report policy"
+      ''
+        # Split out real directories only. A symlink must be labelled as
+        # a link by the original physical walk, never followed as a tree.
+        exclude=(-e /sysroot/nix/store)
+        trees=()
+        for tree in var home nix; do
+          path="/sysroot/$tree"
+          if [ -d "$path" ] && [ ! -L "$path" ]; then
+            trees+=("$tree")
+            exclude+=(-e "$path")
+          fi
+        done
+        report label-root
+        setfiles -T 4 -r /sysroot -F "$fc" /sysroot "''${exclude[@]}"
+        for tree in "''${trees[@]}"; do
+          report "label-$tree"
+          setfiles -T 4 -r /sysroot -F "$fc" "/sysroot/$tree" -e /sysroot/nix/store
+        done
+      ''
+      "setfiles -T 4 -F"
+      "setfiles -T 4 -r"
+      ''report cgroups; echo "seeding cgroup labels..."''
+    ] upstream;
 in {
   imports = [ senix.nixosModules.senix ];
 
@@ -34,6 +69,21 @@ in {
             ];
           });
         in {
+          metafs = prev.metafs.overrideAttrs (old:
+            let
+              static = senix.inputs.nixpkgs.legacyPackages.${final.stdenv.hostPlatform.system}.pkgsStatic;
+            in {
+              patches = (old.patches or [ ]) ++ [
+                ./metafs-file-contexts.patch
+                ./metafs-symlink-times.patch
+                ./metafs-directory-offsets.patch
+              ];
+              buildInputs = (old.buildInputs or [ ]) ++ [ static.libselinux static.pcre2 ];
+              # The static C library needs GCC's unwind personality at link time.
+              RUSTFLAGS = lib.concatStringsSep " " [ (old.RUSTFLAGS or "") "-C link-arg=-lgcc" ];
+            }
+          );
+
           flatpak = prev.flatpak.overrideAttrs (old: {
             nativeBuildInputs = old.nativeBuildInputs ++ [
               final.gnum4
@@ -102,6 +152,32 @@ in {
     };
   };
 
+  # The portal cannot answer the mount-time xattr probe that MetaFS
+  # services in its own worker. Scope the fixed context to portal mounts.
+  security.wrappers.fusermount3.source = lib.mkForce (
+    let helper = pkgs.fuse3.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [ ./fuse-document-portal.patch ];
+    });
+    in "${lib.getBin helper}/bin/fusermount3"
+  );
+
+  # MetaFS gets its file contexts from the booted generation. Boot a new
+  # generation when those contexts change so the kernel and overlay agree.
+  system.switch.inhibitors.glacier-store-file-contexts =
+    toString config.security.selinux.build.policy;
+
+  # MetaFS needs /dev/fuse before switch-root, including on machines that
+  # do not auto-load FUSE in the initrd through another storage device.
+  boot.initrd.kernelModules = [ "fuse" ];
+
+  boot.initrd.systemd.services.selinux-metafs = {
+    after = [ "systemd-modules-load.service" ];
+    onFailure = [ "glacier-selinux-trial-recovery.service" ];
+    environment.METAFS_STORE_FILE_CONTEXTS = "/etc/selinux/targeted/contexts/files/file_contexts";
+    serviceConfig.Type = lib.mkForce "notify";
+    serviceConfig.ExecStartPre = [ "-${plymouth} update --status=glacier-metafs" ];
+  };
+
   # A failed policy load must prevent switch-root and leave the pending
   # generation unconfirmed. EFI has already consumed the candidate's one-shot
   # entry, and the previous generation remains the default during the trial.
@@ -111,8 +187,12 @@ in {
     after = [ "selinux-metafs.service" ];
     requires = [ "selinux-metafs.service" ];
     onFailure = [ "glacier-selinux-trial-recovery.service" ];
-    path = [ pkgs.e2fsprogs ];
-    script = lib.mkBefore ''
+    path = [ pkgs.e2fsprogs pkgs.gnused ];
+    script = lib.mkForce (''
+      report() {
+        echo "Glacier SELinux stage $1"
+        ${plymouth} update --status="glacier-$1" || :
+      }
       # NixOS marks this directory immutable, which also blocks security xattrs.
       # Preserve the flag after SENix relabels the root, including on failure.
       emptyDir=/sysroot/var/empty
@@ -125,7 +205,13 @@ in {
             ;;
         esac
       fi
-    '';
+    '' + stagedInit + ''
+
+      # MetaFS supplies the same per-path contexts on demand. systemd's
+      # traversal of /nix still runs and does not cross into the overlay.
+      relabelList=/run/systemd/relabel-extra.d/10-senix.relabel
+      sed -i '\|^/nix/store$|d' "$relabelList"
+    '');
     # Transient mounts and the early policy need time on an existing system
     # with a large home directory. Fail the trial if setup actually hangs.
     serviceConfig.TimeoutStartSec = "10min";
@@ -157,6 +243,7 @@ in {
       if jq -e --arg target "$target" \
           '.trial == true and .phase == "scheduled" and .target == $target and .base != $target' \
           /sysroot/var/lib/user-settings/transaction.json >/dev/null; then
+        ${plymouth} update --status=glacier-recovery || :
         exec ${config.boot.initrd.systemd.package}/bin/systemctl --no-block reboot
       fi
     '';

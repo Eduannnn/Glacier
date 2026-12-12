@@ -1,0 +1,30 @@
+diff --git a/util/fusermount.c b/util/fusermount.c
+index dbd947c..3ff9488 100644
+--- a/util/fusermount.c
++++ b/util/fusermount.c
+@@ -861,7 +861,11 @@ static int do_mount(const char *mnt, const char **typep, mode_t rootmode,
+ 	char *type = NULL;
+ 	int blkdev = 0;
+ 
+-	optbuf = (char *) malloc(strlen(opts) + 128);
++	/* SENix uses xattr labels for MetaFS. The document portal starts its
++	 * FUSE loop only after mount returns, so a mount-time xattr request
++	 * would block both sides. Use the reference policy's FUSE label. */
++	const char portal_context[] = "context=system_u:object_r:fusefs_t:s0,";
++	optbuf = (char *) malloc(strlen(opts) + 128 + sizeof(portal_context));
+ 	if (!optbuf) {
+ 		fprintf(stderr, "%s: failed to allocate memory\n", progname);
+ 		return -1;
+@@ -949,6 +953,12 @@ static int do_mount(const char *mnt, const char **typep, mode_t rootmode,
+ 	if (res == -1)
+ 		goto err;
+ 
++	if (!blkdev && subtype && strcmp(subtype, "portal") == 0 &&
++	    fsname && strcmp(fsname, "portal") == 0) {
++		memcpy(d, portal_context, sizeof(portal_context) - 1);
++		d += sizeof(portal_context) - 1;
++	}
++
+ 	sprintf(d, "fd=%i,rootmode=%o,user_id=%u,group_id=%u",
+ 		fd, rootmode, getuid(), getgid());
+ 

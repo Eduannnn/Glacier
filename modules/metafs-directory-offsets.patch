@@ -1,0 +1,129 @@
+--- a/pkgs/metafs/src/fs.rs
++++ b/pkgs/metafs/src/fs.rs
+@@ -109,7 +109,10 @@
+     /// every structural mutation (create, unlink, rename, ...), since the
+     /// source is now writable.
+     listings: DashMap<u64, Arc<Vec<ListingEntry>>>,
+-    /// The only mutable state: in-memory extended attributes.
++    /// A directory stream retains the listing it opened. Offsets are indices
++    /// into that listing and must remain stable across unlink and rename.
++    open_directories: DashMap<u64, Arc<Vec<ListingEntry>>>,
++    /// In-memory extended attributes.
+     xattrs: XattrStore,
+     file_contexts: Option<FileContexts>,
+     /// Monotonically increasing source for file handle values.
+@@ -157,6 +160,7 @@
+             path_inos: DashMap::new(),
+             backings: DashMap::new(),
+             listings: DashMap::new(),
++            open_directories: DashMap::new(),
+             xattrs: XattrStore::new(),
+             file_contexts,
+             next_fh: AtomicU64::new(1),
+@@ -1042,28 +1046,28 @@
+         reply.ok();
+     }
+ 
+-    fn opendir(&self, _req: &Request, _ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+-        // Keep the page-cache flag for file content but not the directory-
+-        // entry cache: this filesystem is mutable, and `self.listings` (which
+-        // we invalidate on every structural change) is the only authoritative
+-        // readdir source.
+-        reply.opened(FileHandle(0), FopenFlags::FOPEN_KEEP_CACHE);
++    fn opendir(&self, _req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
++        match self.dir_listing(ino) {
++            Ok(listing) => {
++                let handle = self.next_fh.fetch_add(1, Ordering::Relaxed);
++                self.open_directories.insert(handle, listing);
++                reply.opened(FileHandle(handle), FopenFlags::empty());
++            }
++            Err(e) => reply.error(e.into()),
++        }
+     }
+ 
+     fn readdir(
+         &self,
+         _req: &Request,
+-        ino: INodeNo,
+-        _fh: FileHandle,
++        _ino: INodeNo,
++        fh: FileHandle,
+         offset: u64,
+         mut reply: ReplyDirectory,
+     ) {
+-        let listing = match self.dir_listing(ino) {
+-            Ok(listing) => listing,
+-            Err(e) => {
+-                reply.error(e.into());
+-                return;
+-            }
++        let Some(listing) = self.open_directories.get(&fh.0) else {
++            reply.error(Errno::EBADF);
++            return;
+         };
+         for (i, entry) in listing
+             .iter()
+@@ -1080,17 +1084,14 @@
+     fn readdirplus(
+         &self,
+         _req: &Request,
+-        ino: INodeNo,
+-        _fh: FileHandle,
++        _ino: INodeNo,
++        fh: FileHandle,
+         offset: u64,
+         mut reply: ReplyDirectoryPlus,
+     ) {
+-        let listing = match self.dir_listing(ino) {
+-            Ok(listing) => listing,
+-            Err(e) => {
+-                reply.error(e.into());
+-                return;
+-            }
++        let Some(listing) = self.open_directories.get(&fh.0) else {
++            reply.error(Errno::EBADF);
++            return;
+         };
+         for (i, entry) in listing
+             .iter()
+@@ -1117,8 +1118,9 @@
+         _ino: INodeNo,
+-        _fh: FileHandle,
++        fh: FileHandle,
+         _flags: OpenFlags,
+         reply: ReplyEmpty,
+     ) {
++        self.open_directories.remove(&fh.0);
+         reply.ok();
+     }
+ 
+--- a/pkgs/metafs/src/main.rs
++++ b/pkgs/metafs/src/main.rs
+@@ -352,6 +352,27 @@
+     let config = config.clone();
+ 
+     let handle = std::thread::spawn(move || -> io::Result<()> {
++        // Before mount attaches this descriptor, read can fail with ENOTCONN.
++        // Wait for FUSE_INIT to become readable without consuming it.
++        let mut descriptor = libc::pollfd {
++            fd: fuse.as_raw_fd(),
++            events: libc::POLLIN,
++            revents: 0,
++        };
++        loop {
++            // SAFETY: poll receives one initialized descriptor.
++            let result = unsafe { libc::poll(&mut descriptor, 1, 100) };
++            if result < 0 {
++                let error = io::Error::last_os_error();
++                if error.kind() != io::ErrorKind::Interrupted {
++                    return Err(error);
++                }
++            } else if descriptor.revents & libc::POLLIN != 0 {
++                break;
++            } else if result > 0 {
++                std::thread::sleep(std::time::Duration::from_millis(1));
++            }
++        }
+         let session = Session::from_fd(fs, fuse.into(), config.acl, config.clone())?;
+         let result = session.run();
+         // `from_fd` does not unmount on drop; detach so the mount never leaks

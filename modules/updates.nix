@@ -1,13 +1,48 @@
 { config, lib, pkgs, ... }:
 let
   prefs = config.systemPreferences.resolved;
-  backend = import ../apps/package.nix {
+  backend = (import ../apps/package.nix {
     inherit pkgs;
     name = "nixos-user-settings";
     entry = ../apps/backend.py;
     files = [ ../apps/transactions.py ../apps/release_source.py ../apps/flatpak_updates.py ];
     tools = (with pkgs; [ coreutils curl nix openssl polkit procps systemd ]) ++ [ config.services.flatpak.package ];
-  };
+  }).overrideAttrs (old: {
+    postInstall = (old.postInstall or "") + ''
+      wrapProgram "$out/bin/nixos-user-settings" \
+        --set GLACIER_NIX_BUILD ${buildSystem}
+    '';
+  });
+  buildSystem = pkgs.writeShellScript "glacier-build-system" ''
+    set -eu
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.util-linux ]}:$PATH
+    if [ "$(cat /sys/fs/selinux/enforce 2>/dev/null || :)" != 0 ] ||
+      [ "$(findmnt -n -o FSTYPE -T /nix/store | tail -n 1)" != fuse ]; then
+      exec ${config.nix.package}/bin/nix build "$@"
+    fi
+
+    # A private native mount keeps Nix's sandbox and leaves MetaFS visible
+    # to the rest of the system. Use this only in experimental Permissive mode.
+    exec unshare --mount --propagation private ${nativeBuild} "$@"
+  '';
+  nativeBuild = pkgs.writeShellScript "glacier-build-system-native" ''
+    set -eu
+    # A separate backing store mount would be hidden by the nonrecursive bind.
+    if findmnt -n -o FSTYPE --mountpoint /nix/store | grep -qvx fuse; then
+      echo "Cannot verify the backing filesystem for the MetaFS Nix store." >&2
+      exit 1
+    fi
+    backing=$(mktemp -d /run/glacier-nix-build.XXXXXXXX)
+    trap 'umount "$backing" 2>/dev/null || :; rmdir "$backing"' EXIT
+    mount --bind /nix "$backing"
+    test -x "$backing/store/${builtins.baseNameOf (toString config.nix.package)}/bin/nix"
+    mount --bind "$backing/store" /nix/store
+    mount -o remount,bind,nosuid,nodev /nix/store
+    umount "$backing"
+    rmdir "$backing"
+    trap - EXIT
+    exec ${config.nix.package}/bin/nix --store local build "$@"
+  '';
   terminalUpdater = pkgs.writeShellScript "glacier-terminal-update" ''
     case "$#:$1" in
       1:update) exec ${lib.getExe backend} update-all --foreground ;;

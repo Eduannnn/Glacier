@@ -1,0 +1,252 @@
+diff --git a/pkgs/metafs/src/file_contexts.rs b/pkgs/metafs/src/file_contexts.rs
+new file mode 100644
+index 0000000..e4a0809
+--- /dev/null
++++ b/pkgs/metafs/src/file_contexts.rs
+@@ -0,0 +1,114 @@
++//! Policy defaults for store paths whose overlay inodes have no explicit label.
++
++use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
++use std::io;
++use std::os::unix::ffi::OsStrExt;
++use std::path::Path;
++use std::ptr::{self, NonNull};
++use std::sync::Mutex;
++
++pub const SELINUX_XATTR: &str = "security.selinux";
++
++// libselinux's file backend and explicit file-contexts-path option.
++const SELABEL_CTX_FILE: c_uint = 0;
++const SELABEL_OPT_PATH: c_int = 3;
++
++#[repr(C)]
++struct SelinuxOption {
++    kind: c_int,
++    value: *const c_char,
++}
++
++#[link(name = "selinux")]
++#[link(name = "pcre2-8")]
++unsafe extern "C" {
++    fn selabel_open(backend: c_uint, opts: *const SelinuxOption, count: c_uint) -> *mut c_void;
++    fn selabel_lookup_raw(
++        handle: *mut c_void,
++        label: *mut *mut c_char,
++        path: *const c_char,
++        mode: c_int,
++    ) -> c_int;
++    fn selabel_close(handle: *mut c_void);
++    fn freecon(label: *mut c_char);
++}
++
++struct Handle(NonNull<c_void>);
++
++// SAFETY: libselinux retains no thread-local ownership of a file-label handle.
++// FileContexts serializes all calls on that handle.
++unsafe impl Send for Handle {}
++
++impl Drop for Handle {
++    fn drop(&mut self) {
++        // SAFETY: this handle is owned here and closed once.
++        unsafe { selabel_close(self.0.as_ptr()) };
++    }
++}
++
++pub struct FileContexts(Mutex<Handle>);
++
++impl FileContexts {
++    pub fn open(path: &Path) -> io::Result<Self> {
++        let path = CString::new(path.as_os_str().as_bytes())?;
++        let option = SelinuxOption {
++            kind: SELABEL_OPT_PATH,
++            value: path.as_ptr(),
++        };
++        // SAFETY: the option points to a valid NUL-terminated path for the call.
++        let handle = unsafe { selabel_open(SELABEL_CTX_FILE, &raw const option, 1) };
++        let handle = NonNull::new(handle).ok_or_else(io::Error::last_os_error)?;
++        Ok(Self(Mutex::new(Handle(handle))))
++    }
++
++    pub fn lookup(&self, path: &Path, mode: u32) -> io::Result<Option<Vec<u8>>> {
++        let path = CString::new(path.as_os_str().as_bytes())?;
++        let mode = c_int::try_from(mode & libc::S_IFMT).map_err(io::Error::other)?;
++        let handle = self.0.lock().map_err(|_| io::Error::other("file contexts lock poisoned"))?;
++        let mut label = ptr::null_mut();
++        // SAFETY: handle is live under the mutex, and path is NUL terminated.
++        let result = unsafe {
++            selabel_lookup_raw(handle.0.as_ptr(), &raw mut label, path.as_ptr(), mode)
++        };
++        if result < 0 {
++            let error = io::Error::last_os_error();
++            return if error.raw_os_error() == Some(libc::ENOENT) {
++                Ok(None)
++            } else {
++                Err(error)
++            };
++        }
++        // SAFETY: success returns a libselinux-owned NUL-terminated context.
++        let bytes = unsafe { CStr::from_ptr(label) }.to_bytes_with_nul().to_vec();
++        unsafe { freecon(label) };
++        Ok(Some(bytes))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn picks_raw_context_by_path_and_file_type() -> io::Result<()> {
++        let dir = tempfile::tempdir()?;
++        let contexts = dir.path().join("file_contexts");
++        std::fs::write(
++            &contexts,
++            "/nix/store(/.*)? system_u:object_r:usr_t:s0\n\
++             /nix/store/example/entry -l system_u:object_r:bin_t:s0\n",
++        )?;
++        let contexts = FileContexts::open(&contexts)?;
++        let path = Path::new("/nix/store/example/entry");
++        assert_eq!(
++            contexts.lookup(path, libc::S_IFLNK)?.as_deref(),
++            Some(b"system_u:object_r:bin_t:s0\0".as_slice())
++        );
++        assert_eq!(
++            contexts.lookup(path, libc::S_IFREG)?.as_deref(),
++            Some(b"system_u:object_r:usr_t:s0\0".as_slice())
++        );
++        assert_eq!(contexts.lookup(Path::new("/elsewhere"), libc::S_IFREG)?, None);
++        Ok(())
++    }
++}
+diff --git a/pkgs/metafs/src/fs.rs b/pkgs/metafs/src/fs.rs
+index 5ec48ab..09c30fb 100644
+--- a/pkgs/metafs/src/fs.rs
++++ b/pkgs/metafs/src/fs.rs
+@@ -43,6 +43,7 @@ use fuser::{
+ use log::{debug, error};
+ use std::time::UNIX_EPOCH;
+ 
++use crate::file_contexts::{FileContexts, SELINUX_XATTR};
+ use crate::xattrs::{SetError, XattrStore};
+ 
+ /// How long the kernel may cache lookups and attributes.
+@@ -110,6 +111,7 @@ pub struct MetaFs {
+     listings: DashMap<u64, Arc<Vec<ListingEntry>>>,
+     /// The only mutable state: in-memory extended attributes.
+     xattrs: XattrStore,
++    file_contexts: Option<FileContexts>,
+     /// Monotonically increasing source for file handle values.
+     next_fh: AtomicU64,
+ }
+@@ -127,6 +129,9 @@ impl MetaFs {
+     /// Returns an error if `source` cannot be opened, is not a directory, or
+     /// if `fchdir` fails.
+     pub fn new(source: &Path) -> io::Result<Self> {
++        let file_contexts = std::env::var_os("METAFS_STORE_FILE_CONTEXTS")
++            .map(|path| FileContexts::open(Path::new(&path)))
++            .transpose()?;
+         let source_fd = File::open(source)?;
+         if !source_fd.metadata()?.is_dir() {
+             return Err(io::Error::new(
+@@ -153,6 +158,7 @@ impl MetaFs {
+             backings: DashMap::new(),
+             listings: DashMap::new(),
+             xattrs: XattrStore::new(),
++            file_contexts,
+             next_fh: AtomicU64::new(1),
+         })
+     }
+@@ -168,6 +174,22 @@ impl MetaFs {
+         }
+     }
+ 
++    fn store_context(&self, ino: INodeNo) -> io::Result<Option<Vec<u8>>> {
++        let Some(contexts) = &self.file_contexts else {
++            return Ok(None);
++        };
++        let Some(path) = self.underlying_path(ino) else {
++            return Ok(None);
++        };
++        let metadata = fs::symlink_metadata(&path)?;
++        let store_path = if ino == INodeNo::ROOT {
++            PathBuf::from("/nix/store")
++        } else {
++            Path::new("/nix/store").join(path.strip_prefix(".").unwrap_or(&path))
++        };
++        contexts.lookup(&store_path, metadata.mode())
++    }
++
+     /// Register the inode -> path mapping after a stat, unless it collides with
+     /// the reserved root inode (which never happens in practice on Linux
+     /// filesystems, where inode 1 is not assigned to user-visible files).
+@@ -1174,7 +1196,21 @@ impl Filesystem for MetaFs {
+     }
+ 
+     fn getxattr(&self, _req: &Request, ino: INodeNo, name: &OsStr, size: u32, reply: ReplyXattr) {
+-        let Some(value) = self.xattrs.get(ino.0, name) else {
++        let value = match self.xattrs.get(ino.0, name) {
++            Some(value) => Some(value),
++            None if name == SELINUX_XATTR => {
++                match self.store_context(ino) {
++                    Ok(value) => value,
++                    Err(error) => {
++                        log::error!("metafs: SELinux context lookup for inode {}: {error}", ino.0);
++                        reply.error(Errno::EIO);
++                        return;
++                    }
++                }
++            }
++            None => None,
++        };
++        let Some(value) = value else {
+             log::debug!(
+                 "metafs: GETXATTR ino={} {} size={size} -> ENODATA",
+                 ino.0,
+diff --git a/pkgs/metafs/src/lib.rs b/pkgs/metafs/src/lib.rs
+index 52e14c3..ae255f0 100644
+--- a/pkgs/metafs/src/lib.rs
++++ b/pkgs/metafs/src/lib.rs
+@@ -2,5 +2,6 @@
+ //!
+ //! See the crate-level documentation of [`fs`] for the design.
+ 
++mod file_contexts;
+ pub mod fs;
+ pub mod xattrs;
+diff --git a/pkgs/metafs/src/main.rs b/pkgs/metafs/src/main.rs
+index 7a9d088..09d2659 100644
+--- a/pkgs/metafs/src/main.rs
++++ b/pkgs/metafs/src/main.rs
+@@ -287,7 +287,7 @@ fn mount_foreground(
+ ) -> io::Result<()> {
+     let fs = MetaFs::new(source)?;
+     write_kmsg(&format!("metafs: mounting {}", mountpoint.display()));
+-    let result = serve_filesystem(fs, mountpoint, config, seclabel, || Ok(()));
++    let result = serve_filesystem(fs, mountpoint, config, seclabel, notify_mounted);
+     write_kmsg(&format!(
+         "metafs: {}",
+         if result.is_ok() {
+@@ -299,6 +299,23 @@ fn mount_foreground(
+     result
+ }
+ 
++// systemd must wait for the overlay, including its mount-time label probe.
++fn notify_mounted() -> io::Result<()> {
++    use std::os::linux::net::SocketAddrExt;
++    use std::os::unix::net::{SocketAddr, UnixDatagram};
++
++    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else {
++        return Ok(());
++    };
++    let addr = if let Some(name) = path.as_bytes().strip_prefix(b"@") {
++        SocketAddr::from_abstract_name(name)?
++    } else {
++        SocketAddr::from_pathname(&path)?
++    };
++    UnixDatagram::unbound()?.send_to_addr(b"READY=1", &addr)?;
++    Ok(())
++}
++
+ /// Create a session and serve until unmounted.
+ ///
+ /// With `--seclabel`, the `SELinux` policy declares fuse `fs_use_xattr`, so the

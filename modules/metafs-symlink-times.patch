@@ -1,0 +1,20 @@
+--- a/pkgs/metafs/src/fs.rs
++++ b/pkgs/metafs/src/fs.rs
+@@ -372,7 +372,16 @@
+         }
+         // SAFETY: `c_path` is NUL-terminated and remains valid for the call;
+         // `times` points to a 2-element array the kernel validates.
+-        let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
++        // FUSE passes the inode whose attributes are changing. For a symlink
++        // that means the link itself, even if its target is outside this mount.
++        let rc = unsafe {
++            libc::utimensat(
++                libc::AT_FDCWD,
++                c_path.as_ptr(),
++                times.as_ptr(),
++                libc::AT_SYMLINK_NOFOLLOW,
++            )
++        };
+         if rc == 0 {
+             Ok(())
+         } else {

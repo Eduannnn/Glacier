@@ -7,12 +7,11 @@ existing settings transaction. Reboot to apply the change. `glss status`
 reports the kernel's active mode, and `glss pending` shows the staged mode.
 Use `glss selinux disabled` and reboot to turn it off.
 
-Permissive records policy violations without blocking access. Enforcing blocks
-those actions. To try Enforcing, choose **Enforcing (experimental)** on the
-**System** page or run `glss selinux enforcing`, then reboot once the change
-is ready. Experimental activation
-requires UEFI because the existing one-shot boot trial keeps the previous
-generation as its default. This release candidate is for Glacier Pre-release.
+Permissive records policy violations. Enforcing blocks them and is available
+through `glss selinux enforcing` for testing. Glacier Settings offers
+Disabled and experimental Permissive in 1.0.0. Experimental activation
+requires UEFI because the one-shot boot trial keeps the previous generation
+as its default.
 
 ## Policy and data
 
@@ -24,13 +23,14 @@ on the Glacier kernels older than 7.4. Disabled generations continue
 using Glacier's ordinary initrd with the latest stable kernel available from the pinned package set.
 
 The SELinux initrd loads the generation's policy before switching root.
-SENix uses a per-path labelling overlay for the Nix store and SELinux
-extended attributes for persistent writable filesystems. Volatile labels
-must be recreated each time the initrd runs. The upstream initrd also
-checks persistent paths during boot and saves the active policy marker
-so stage two can skip reapplying the same policy. Measure that check on
-large home directories before widening availability. Libraries on
-separately mounted filesystems need their own validation.
+MetaFS supplies Nix store labels on demand from the booted generation's
+file contexts, so startup can skip a recursive scan of the store. A new
+generation with a different policy requires a reboot to replace the active
+file contexts. Writable filesystems continue to use persistent SELinux
+extended attributes. SENix still checks these paths at boot and saves the
+active policy marker so stage two can skip reapplying the same policy.
+Measure that check on large home directories before widening availability.
+Libraries on separately mounted filesystems need their own validation.
 
 A failed initial policy load blocks switch-root. If the failed generation
 matches the pending UEFI trial, the initrd reboots once the one-shot

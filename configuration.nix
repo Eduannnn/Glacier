@@ -11,6 +11,7 @@ in {
     ./modules/graphics.nix
     ./modules/release.nix
     ./modules/gaming.nix
+    ./modules/splash.nix
     ./modules/performance-epp.nix
     ./modules/desktop.nix
     ({ lib, ... }: {
@@ -63,28 +64,6 @@ in {
     configurationLimit = 11;
   };
   boot.loader.timeout = 0;
-  boot.plymouth = {
-    enable = true;
-    theme = "glacier";
-    themePackages = [
-      (pkgs.runCommand "glacier-plymouth-theme" { } ''
-        theme="$out/share/plymouth/themes/glacier"
-        mkdir -p "$theme"
-        cp -L ${pkgs.plymouth}/share/plymouth/themes/spinner/*.png "$theme/"
-        chmod -R u+w "$theme"
-        cp ${config.boot.plymouth.logo} "$theme/watermark.png"
-        sed -e "s|^ImageDir=.*|ImageDir=$theme|" \
-            -e 's|^Name=Spinner$|Name=Glacier|' \
-            -e 's|^WatermarkVerticalAlignment=.*|WatermarkVerticalAlignment=.43|' \
-            ${pkgs.plymouth}/share/plymouth/themes/spinner/spinner.plymouth > "$theme/glacier.plymouth"
-      '')
-    ];
-    logo = pkgs.runCommand "glacier-plymouth-logo.png" {
-      nativeBuildInputs = [ pkgs.librsvg ];
-    } ''
-      rsvg-convert --keep-aspect-ratio --width 128 --height 128 ${./modules/glacier-icon.svg} -o "$out"
-    '';
-  };
   boot.kernelParams = [ "quiet" "plymouth.use-simpledrm" "systemd.show_status=auto" "rd.systemd.show_status=auto" ];
   boot.initrd.verbose = false;
   boot.loader.efi.canTouchEfiVariables = true;

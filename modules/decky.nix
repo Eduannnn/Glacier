@@ -54,6 +54,14 @@ in lib.mkIf config.systemPreferences.resolved.decky {
       WorkingDirectory = "${loader}/bin";
       Restart = "on-failure";
       RestartSec = 5;
+      # The bundled supervisor forwards SIGTERM. Signalling every process at
+      # once interrupts its asynchronous plugin cleanup with a second signal.
+      ExecStop = pkgs.writeShellScript "glacier-stop-decky" ''
+        if [ -n "''${MAINPID:-}" ]; then
+          kill -TERM "$MAINPID" || exit 0
+          exec ${pkgs.coreutils}/bin/tail --pid="$MAINPID" -s 0.1 -f /dev/null
+        fi
+      '';
       TimeoutStopSec = 15;
     };
   };

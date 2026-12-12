@@ -223,8 +223,7 @@ class Preferences(QWidget):
             control = QComboBox()
             control.addItem("Disabled", "disabled")
             control.addItem("Permissive (experimental)", "permissive")
-            control.addItem("Enforcing (experimental)", "enforcing")
-            control.setToolTip("Requires a restart. Permissive logs policy violations. Enforcing blocks them.")
+            control.setToolTip("Requires a restart. Permissive logs policy violations.")
             self.selinux_status = QLabel()
             form.addRow("Running SELinux mode", self.selinux_status)
         elif key == "timezone" or "enum" in field:
@@ -388,6 +387,12 @@ class Preferences(QWidget):
             elif isinstance(widget, QSpinBox):
                 widget.setValue(value)
             elif key == "selinuxMode":
+                enforcing = widget.findData("enforcing")
+                if value == "enforcing" and enforcing < 0:
+                    widget.addItem("Enforcing (existing configuration)", "enforcing")
+                    widget.model().item(widget.findData("enforcing")).setEnabled(False)
+                elif value != "enforcing" and enforcing >= 0:
+                    widget.removeItem(enforcing)
                 widget.setCurrentIndex(widget.findData(value))
             elif isinstance(widget, QComboBox):
                 widget.setCurrentText(value)

@@ -1,0 +1,154 @@
+# A milestone is a completed boot operation. Plymouth's time estimate is
+# deliberately unused. The moving glint indicates work of unknown duration.
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+mode = Plymouth.GetMode();
+title = "Initializing Glacier...";
+if (mode == "shutdown") title = "Shutting down Glacier...";
+if (mode == "reboot") title = "Restarting Glacier...";
+if (mode == "updates" || mode == "system-update") title = "Updating Glacier...";
+
+mark = Image("mark.png");
+cap = Image("cap.png");
+line = Image("line.png");
+dark = Image("track.png");
+logo = Sprite();
+track = Sprite();
+progress = Sprite();
+left = Sprite();
+right = Sprite();
+glint = Sprite();
+label = Sprite();
+message = Sprite();
+prompt = Sprite();
+answer = Sprite();
+shown = 0;
+goal = 0;
+frame = 0;
+lastChange = -50;
+pending = title;
+
+fun centered(sprite, image, y, depth) {
+    sprite.SetImage(image);
+    sprite.SetPosition(Math.Int(global.cx - image.GetWidth()/2), Math.Int(y), depth);
+}
+
+fun text_image(text) {
+    image = Image.Text(text, 0.84, 0.86, 0.88, 1, "DejaVu Sans 11", "center");
+    if (image.GetWidth() > global.width * 0.88)
+        image = image.Scale(global.width * 0.88, image.GetHeight() * global.width * 0.88 / image.GetWidth());
+    return image;
+}
+
+fun draw_label() {
+    image = text_image(global.title);
+    centered(global.label, image, global.by - image.GetHeight() - 12, 3);
+    global.lastChange = global.frame;
+}
+
+fun layout() {
+    global.width = Window.GetWidth();
+    global.height = Window.GetHeight();
+    global.cx = Window.GetX() + global.width / 2;
+    global.cy = Window.GetY() + global.height / 2;
+    size = Math.Int(Math.Min(global.width * 0.36, global.height * 0.30));
+    image = global.mark.Scale(size, Math.Int(size * global.mark.GetHeight()/global.mark.GetWidth()));
+    centered(global.logo, image, global.cy - image.GetHeight()/2, 1);
+    global.bw = Math.Int(Math.Min(global.width * 0.48, global.height * 0.38));
+    global.bh = Math.Max(4, Math.Int(global.height / 175));
+    global.bx = Math.Int(global.cx - global.bw/2);
+    global.by = Math.Int(Window.GetY() + global.height * 0.87);
+    centered(global.track, global.dark.Scale(global.bw, global.bh), global.by, 0);
+    endcap = global.cap.Scale(global.bh, global.bh);
+    global.left.SetImage(endcap);
+    global.left.SetPosition(global.bx, global.by, 1);
+    global.right.SetImage(endcap);
+    global.glint.SetImage(endcap);
+    global.previous = -1;
+    draw_label();
+}
+
+fun update(status) {
+    # Closed vocabulary. Never render paths or logs supplied by arbitrary jobs.
+    if (status == "glacier-mount")      { stage = 1; text = "Mounting filesystems..."; }
+    else if (status == "glacier-metafs")  { stage = 2; text = "Initializing MetaFS..."; }
+    else if (status == "glacier-policy")  { stage = 3; text = "Loading SELinux policy..."; }
+    else if (status == "glacier-label-root") { stage = 4; text = "Relabeling /..."; }
+    else if (status == "glacier-label-var")  { stage = 5; text = "Relabeling /var..."; }
+    else if (status == "glacier-label-home") { stage = 6; text = "Relabeling /home..."; }
+    else if (status == "glacier-label-nix")  { stage = 7; text = "Relabeling /nix..."; }
+    else if (status == "glacier-cgroups") { stage = 8; text = "Labeling control groups..."; }
+    else if (status == "glacier-switch") { stage = 8; text = "Switching to the system disk..."; }
+    else if (status == "glacier-services") { stage = 9; text = "Starting system services..."; }
+    else if (status == "glacier-recovery") { stage = 0; text = "Preparing system recovery..."; }
+    else if (status == "glacier-stopping") { stage = 0; text = "Stopping system services..."; }
+    else if (status == "glacier-unmount") { stage = 0; text = "Unmounting filesystems..."; }
+    else return;
+    if (stage > 0 && stage < global.goal) return;
+    global.goal = Math.Max(global.goal, stage);
+    global.pending = text;
+}
+
+fun refresh() {
+    global.frame++;
+    if (global.width != Window.GetWidth() || global.height != Window.GetHeight()) layout();
+    if (global.title != global.pending && global.frame - global.lastChange >= 20) {
+        global.title = global.pending;
+        draw_label();
+    }
+    target = Math.Int(global.bw * global.goal / 10);
+    global.shown = Math.Min(target, global.shown + Math.Max(1, Math.Int(global.bw/60)));
+    n = global.shown;
+    if (n != global.previous) {
+        global.previous = n;
+        global.progress.SetOpacity(n > global.bh);
+        global.left.SetOpacity(n >= global.bh);
+        global.right.SetOpacity(n >= global.bh);
+        if (n >= global.bh) {
+            global.progress.SetImage(global.line.Scale(Math.Max(1, n - global.bh), global.bh));
+            global.progress.SetPosition(global.bx + Math.Int(global.bh/2), global.by, 1);
+            global.right.SetPosition(global.bx + n - global.bh, global.by, 1);
+        }
+    }
+    if (global.frame % 3 == 0) {
+        sweep = (1 - Math.Cos(global.frame * 0.042)) / 2;
+        global.glint.SetPosition(global.bx + n + (global.bw - global.bh - n)*sweep, global.by, 2);
+        global.glint.SetOpacity(0.45);
+    }
+}
+
+fun normal() {
+    global.prompt.SetOpacity(0);
+    global.answer.SetOpacity(0);
+    global.logo.SetOpacity(1);
+}
+fun question(text, entry) {
+    global.logo.SetOpacity(0);
+    centered(global.prompt, text_image(text), global.cy - 38, 10);
+    centered(global.answer, text_image(entry + " "), global.cy + 4, 10);
+    global.prompt.SetOpacity(1);
+    global.answer.SetOpacity(1);
+}
+fun password(text, count) {
+    dots = "";
+    for (i = 0; i < Math.Min(count, 48); i++) dots += "•";
+    question(text, dots);
+}
+fun show_message(text) {
+    centered(global.message, text_image(text), Window.GetY() + global.height * 0.70, 8);
+    global.message.SetOpacity(1);
+}
+fun hide_message(text) { global.message.SetOpacity(0); }
+layout();
+Plymouth.SetRefreshFunction(refresh);
+Plymouth.SetUpdateStatusFunction(update);
+Plymouth.SetDisplayNormalFunction(normal);
+Plymouth.SetDisplayPasswordFunction(password);
+Plymouth.SetDisplayQuestionFunction(question);
+Plymouth.SetDisplayMessageFunction(show_message);
+Plymouth.SetHideMessageFunction(hide_message);
+fun prompt_input(text, entry, secret) {
+    if (secret) password(text, String(entry).Length());
+    else question(text, entry);
+}
+Plymouth.SetDisplayPromptFunction(prompt_input);

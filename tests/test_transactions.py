@@ -558,6 +558,21 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(self.store.view()["status"]["stage"], "idle")
         self.assertFalse(self.store.view()["pending"])
 
+    def test_automatic_update_leaves_pending_generation_alone(self):
+        self.store.apply("apply", {"automaticUpdates": True})
+        self.store.reboot()
+        self.store.apply("patch", {"autoLogin": False})
+        pending = self.store.journal.read_bytes()
+        status = self.store.status_file.read_bytes()
+
+        with patch.object(self.store, "check_release") as check, patch.object(self.store, "build") as build:
+            self.store.apply("automatic-update", None)
+
+        check.assert_not_called()
+        build.assert_not_called()
+        self.assertEqual(self.store.journal.read_bytes(), pending)
+        self.assertEqual(self.store.status_file.read_bytes(), status)
+
     def test_full_update_preserves_pending_system_generation(self):
         self.store.apply("patch", {"autoLogin": False})
         pending = self.store.journal.read_bytes()

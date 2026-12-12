@@ -75,6 +75,15 @@ let
 in {
   # Favor I/O latency during concurrent reads and writes, when the kernel offers Kyber.
   boot.kernelModules = [ "kyber-iosched" ];
+  # The initrd module loader keeps its completed state after switch-root.
+  # Load the virtual controller driver before Steam starts in either session.
+  boot.initrd.kernelModules = [ "uinput" ];
+  # Run before systemd applies the active seat's device ACLs.
+  services.udev.packages = [
+    (pkgs.writeTextDir "lib/udev/rules.d/61-glacier-switch-pro.rules" ''
+      SUBSYSTEM=="hidraw", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2069", TAG+="uaccess"
+    '')
+  ];
   services.udev.extraRules = ''
     ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*|nvme*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}=="*kyber*", ATTR{queue/scheduler}="kyber"
   '';
@@ -86,6 +95,8 @@ in {
         url = "https://github.com/ValveSoftware/gamescope/commit/5f071dcc60d8f96b0ef80f7c5ef5d181a6309ff9.patch";
         hash = "sha256-tIBv65qyyYCgEDK7rMCtnR/8pUFCO4ZeJTVBbOLtfvc=";
       })
+      # A locked Xwayland pointer can commit cursor hints at mouse polling rate.
+      ./gamescope-pointer-commits.patch
     ];
   });
 
