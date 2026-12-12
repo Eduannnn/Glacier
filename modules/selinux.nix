@@ -63,6 +63,8 @@ in {
     modules.glacier_enforcing_startup = {
       interface.summary = "Label NixOS D-Bus snippets and permit confined startup operations.";
       typeEnforcement = ''
+        policy_module(glacier_enforcing_startup, 1.0.0)
+
         gen_require(`
           type systemd_tmpfiles_t, usr_t, plymouthd_runtime_t;
           type xdm_t, chkpwd_t;
