@@ -3,7 +3,7 @@ let
   settings = if builtins.pathExists ./candidate-settings.json
     then builtins.fromJSON (builtins.readFile ./candidate-settings.json)
     else { };
-  permissive = (settings.selinuxMode or "disabled") == "permissive";
+  selinuxEnabled = (settings.selinuxMode or "disabled") != "disabled";
 in {
   imports = [
     ./hardware-configuration.nix
@@ -20,7 +20,7 @@ in {
           let pristine = import prev.path { inherit (prev.stdenv.hostPlatform) system; };
           in {
             inherit (pristine) qt6 qt6Packages;
-          } // lib.optionalAttrs permissive {
+          } // lib.optionalAttrs selinuxEnabled {
             # Rosetta can stall these checks or miscompile Qt's regex JIT.
             kdePackages = prev.kdePackages.overrideScope (_: kprev: {
               knotifications = kprev.knotifications.overrideAttrs (old: {
@@ -41,7 +41,7 @@ in {
     ./modules/audio.nix
     ./modules/updates.nix
     ./modules/decky.nix
-  ] ++ lib.optional permissive ./modules/selinux.nix
+  ] ++ lib.optional selinuxEnabled ./modules/selinux.nix
     ++ lib.optional (builtins.pathExists ./site/default.nix) ./site/default.nix;
 
   system.stateVersion = "26.05";

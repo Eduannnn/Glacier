@@ -58,7 +58,35 @@ in {
 
   security.selinux = {
     enable = true;
-    mode = "permissive";
+    mode = if config.systemPreferences.resolved.selinuxMode == "enforcing"
+      then "enforcing" else "permissive";
+    modules.glacier_enforcing_startup = {
+      interface.summary = "Label NixOS D-Bus snippets and permit confined startup operations.";
+      typeEnforcement = ''
+        gen_require(`
+          type systemd_tmpfiles_t, usr_t, plymouthd_runtime_t;
+          type xdm_t, chkpwd_t;
+          class lnk_file { read create };
+          class process2 nosuid_transition;
+        ')
+
+        # NixOS tmpfiles follows the generation's sw symlink and generates
+        # Plymouth's runtime links.
+        allow systemd_tmpfiles_t usr_t:lnk_file read;
+        allow systemd_tmpfiles_t plymouthd_runtime_t:lnk_file create;
+
+        # The password helper's existing domain transition must work from the
+        # nosuid MetaFS store. This does not grant setuid execution.
+        allow xdm_t chkpwd_t:process2 nosuid_transition;
+      '';
+      fileContext.rules = {
+        # D-Bus watches package configuration directories. The generic store
+        # rule would otherwise label package etc subtrees etc_t.
+        "/nix/store/[^/]+/(etc|share)/dbus-1/system\\.d(/.*)?" =
+          "gen_context(system_u:object_r:dbusd_etc_t,s0)";
+      };
+    };
+
     modules.flatpak = {
       interface.summary = "Flatpak system helper and user installation file types.";
       typeEnforcement = builtins.readFile ./flatpak-selinux.te;

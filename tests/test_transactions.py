@@ -98,8 +98,7 @@ class PreferencesTests(unittest.TestCase):
     def test_selinux_mode_choices(self):
         self.assertEqual(validate({"selinuxMode": "permissive"})["selinuxMode"], "permissive")
         self.assertEqual(validate({"selinuxMode": "disabled"})["selinuxMode"], "disabled")
-        with self.assertRaises(ValueError):
-            validate({"selinuxMode": "enforcing"})
+        self.assertEqual(validate({"selinuxMode": "enforcing"})["selinuxMode"], "enforcing")
         with patch("glss.mutate") as apply:
             self.assertEqual(glss_main(["selinux", "permissive"]), 0)
         apply.assert_called_once_with("patch", {"selinuxMode": "permissive"})

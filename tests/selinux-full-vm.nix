@@ -6,7 +6,10 @@ let
   system = glacier.nixosConfigurations.installed.extendModules {
     modules = [
       ({ config, lib, modulesPath, pkgs, ... }:
-        let expected = config.systemPreferences.resolved.selinuxMode;
+        let
+          expected = config.systemPreferences.resolved.selinuxMode;
+          kernelMode = { permissive = "0"; enforcing = "1"; };
+          displayMode = { disabled = "Disabled"; permissive = "Permissive"; enforcing = "Enforcing"; };
         in {
           imports = [ "${modulesPath}/virtualisation/qemu-vm.nix" ];
           virtualisation = {
@@ -24,8 +27,8 @@ let
           boot.kernelParams = [ "console=ttyS0" ];
           systemd.services.glacier-selinux-vm-check = {
             wantedBy = [ "graphical.target" ];
-            requires = [ "glacier-boot-recovery.service" "nixos-user-settings.service" ];
-            after = [ "glacier-boot-recovery.service" "nixos-user-settings.service" ];
+            requires = [ "glacier-boot-recovery.service" "nixos-user-settings.service" "dbus.service" "systemd-logind.service" ];
+            after = [ "glacier-boot-recovery.service" "nixos-user-settings.service" "dbus.service" "systemd-logind.service" ];
             serviceConfig = {
               Type = "oneshot";
               StandardOutput = "journal+console";
@@ -34,8 +37,8 @@ let
             script = ''
               set -eu
               test -d /sys/firmware/efi/efivars
-              ${if expected == "permissive" then ''
-                test "$(cat /sys/fs/selinux/enforce)" = 0
+              ${if expected != "disabled" then ''
+                test "$(cat /sys/fs/selinux/enforce)" = ${kernelMode.${expected}}
                 test "$(head -c 1 /sys/fs/selinux/policy | wc -c)" = 1
                 attributes=$(${lib.getExe' pkgs.e2fsprogs "lsattr"} -d -- /var/empty)
                 case "''${attributes%% *}" in
@@ -48,7 +51,7 @@ let
               '' else ''
                 test ! -e /sys/fs/selinux/enforce
               ''}
-              /run/current-system/sw/bin/glss status | grep -Fx 'SELinux: ${if expected == "permissive" then "Permissive" else "Disabled"}'
+              /run/current-system/sw/bin/glss status | grep -Fx 'SELinux: ${displayMode.${expected}}'
               test -x /run/current-system/sw/bin/system-preferences
               echo GLACIER_FULL_SELINUX_VM_PASS ${expected}
             '';

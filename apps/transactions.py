@@ -815,7 +815,7 @@ class Store:
                 self.status("idle", "The running generation already matches those settings.")
                 return
 
-            if settings.get("selinuxMode") == "permissive" and not self.supports_boot_trial():
+            if settings.get("selinuxMode", "disabled") != "disabled" and not self.supports_boot_trial():
                 raise ValueError("Experimental SELinux requires a UEFI boot trial so Glacier can restore the previous generation.")
 
             changed = {key for key in current.keys() | settings.keys() if current.get(key) != settings.get(key)}

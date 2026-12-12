@@ -32,7 +32,7 @@ ACTIONS = (
     ("reboot", "Reboot Glacier", "Restart the system and activate any prepared generation", ("reboot",)),
     ("pending", "Pending changes", "Show a staged generation and its preferences", ("pending",)),
     ("rollback", "Rollback a generation", "Choose an earlier generation for the next reboot", ("rollback", None)),
-    ("selinux", "SELinux mode", "Choose Disabled or experimental Permissive at next boot", ("selinux", None)),
+    ("selinux", "SELinux mode", "Choose an SELinux mode to apply at next boot", ("selinux", None)),
     ("status", "System information", "Show kernel, generation, release and feature status", ("status",)),
     ("reset", "Reset preferences", "Restore defaults and keep personal data", ("reset",)),
     ("power", "Change performance profile", "Use the system's native power profile service", ("power", None)),
@@ -241,7 +241,11 @@ def run(action, target=None):
             target = max(item["number"] for item in earlier)
         mutate("rollback", target)
     elif action == "selinux":
-        target = target or pick([("disabled", "Disabled"), ("permissive", "Permissive (experimental)")], "SELinux")
+        target = target or pick([
+            ("disabled", "Disabled"),
+            ("permissive", "Permissive (experimental)"),
+            ("enforcing", "Enforcing (experimental)"),
+        ], "SELinux")
         if target:
             mutate("patch", {"selinuxMode": target})
     elif action == "power":

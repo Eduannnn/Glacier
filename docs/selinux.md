@@ -7,8 +7,10 @@ existing settings transaction. Reboot to apply the change. `glss status`
 reports the kernel's active mode, and `glss pending` shows the staged mode.
 Use `glss selinux disabled` and reboot to turn it off.
 
-Permissive records policy violations without blocking access. The release
-settings schema accepts Disabled and Permissive. Experimental activation
+Permissive records policy violations without blocking access. Enforcing blocks
+those actions. To try Enforcing, choose **Enforcing (experimental)** on the
+**System** page or run `glss selinux enforcing`, then reboot once the change
+is ready. Experimental activation
 requires UEFI because the existing one-shot boot trial keeps the previous
 generation as its default. This release candidate is for Glacier Pre-release.
 
