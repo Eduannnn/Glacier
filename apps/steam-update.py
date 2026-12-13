@@ -10,11 +10,13 @@ from flatpak_updates import has_updates, update as update_flatpaks
 def channel_command(action):
     if action in ("-c", "-l"):
         channel = request("status")["osUpdateChannel"]
+        branches = {"stable": "rel", "beta": "beta"}
         if action == "-c":
-            label = CHANNEL_LABELS.get(channel)
+            label = branches.get(channel)
         else:
-            # Steam hides a custom option when it is not the current branch.
-            label = {"stable": "beta", "beta": "rel"}.get(channel)
+            # Steam adds its built-in Stable entry independently. Report
+            # native branch names so it can deduplicate the current entry.
+            label = branches["beta"] if channel in branches else None
         if label:
             print(label)
     else:
@@ -23,6 +25,8 @@ def channel_command(action):
         target = targets.get(action.lower())
         if target is None:
             raise ValueError("Unsupported Glacier update channel.")
+        if request("status")["osUpdateChannel"] == target:
+            return 0
         request("steam-select-channel", target, timeout=10)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:

@@ -12,6 +12,21 @@ main = steam_update["main"]
 
 
 class SteamUpdateTests(unittest.TestCase):
+    def test_channel_list_uses_native_branch_names(self):
+        for channel, branch in (("stable", "rel"), ("beta", "beta")):
+            with self.subTest(channel=channel), patch.dict(main.__globals__) as namespace:
+                namespace["request"] = Mock(return_value={"osUpdateChannel": channel})
+                with patch("builtins.print") as output:
+                    self.assertEqual(main(["--channel", "-c"]), 0)
+                    self.assertEqual(main(["--channel", "-l"]), 0)
+                self.assertEqual([call.args for call in output.call_args_list], [(branch,), ("beta",)])
+
+    def test_reselecting_stable_does_not_start_a_transaction(self):
+        with patch.dict(main.__globals__) as namespace:
+            namespace["request"] = Mock(return_value={"osUpdateChannel": "stable"})
+            self.assertEqual(main(["--channel", "Glacier Stable"]), 0)
+            namespace["request"].assert_called_once_with("status")
+
     def test_check_reports_user_flatpak_updates_without_an_os_update(self):
         status = {"status": {"stage": "idle"}, "pending": False}
         with patch.dict(main.__globals__) as namespace, patch("builtins.print") as output:
