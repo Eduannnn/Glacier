@@ -45,7 +45,7 @@ When the channel sends an immutable location for `flake.lock`, update checks aut
 
 The initial OTA lockfile request sends `X-Glacier-OTA: 2`. HTTP 204 means the channel is empty or withdrawn. HTTP 404 is reported as a missing endpoint. Servers continue returning HTTP 404 for empty channels to older clients.
 
-In Steam Gaming Mode, **Settings → System → Check for Updates** uses the same signed channel as Glacier Settings. **Apply** prepares a system generation for the next restart. These Steam actions are available to an active local administrator account. For a private HTTPS server, configure its CA certificate through `security.pki.certificateFiles` on each client.
+In Steam Gaming Mode, **Settings → System → Check for Updates** uses the same signed channel as Glacier Settings. **Apply** prepares a system generation for the next restart. To switch between Glacier Stable and Glacier Pre-release in Steam, enable Developer Mode, then enable **Show Advanced Update Channels** in Steam’s Developer settings. These Steam actions are available to an active local administrator account. For a private HTTPS server, configure its CA certificate through `security.pki.certificateFiles` on each client.
 
 To track the newest stable kernel offered by the pinned nixpkgs revision, set `boot.kernelPackages = pkgs.linuxPackages_latest;` in the machine's NixOS configuration. When an approved OTA release advances the pin, the candidate generation uses the kernel and matching driver packages from the new pin. Test graphics and suspend before promoting a release for this configuration.
 

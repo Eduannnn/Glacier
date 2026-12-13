@@ -9,16 +9,13 @@ from flatpak_updates import has_updates, update as update_flatpaks
 
 def channel_command(action):
     if action in ("-c", "-l"):
-        channel = request("status")["osUpdateChannel"]
-        branches = {"stable": "rel", "beta": "beta"}
-        if action == "-c":
-            label = branches.get(channel)
+        if action == "-l":
+            # Steam exposes custom branches under Show Advanced Update Channels.
+            print("\n".join(CHANNEL_LABELS.values()))
         else:
-            # Steam adds its built-in Stable entry independently. Report
-            # native branch names so it can deduplicate the current entry.
-            label = branches["beta"] if channel in branches else None
-        if label:
-            print(label)
+            label = CHANNEL_LABELS.get(request("status")["osUpdateChannel"])
+            if label:
+                print(label)
     else:
         targets = {"rel": "stable", "stable": "stable", "beta": "beta"}
         targets.update({label.lower(): name for name, label in CHANNEL_LABELS.items()})

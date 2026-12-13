@@ -12,14 +12,14 @@ main = steam_update["main"]
 
 
 class SteamUpdateTests(unittest.TestCase):
-    def test_channel_list_uses_native_branch_names(self):
-        for channel, branch in (("stable", "rel"), ("beta", "beta")):
+    def test_channel_list_uses_glacier_names(self):
+        for channel, branch in (("stable", "Glacier Stable"), ("beta", "Glacier Pre-release")):
             with self.subTest(channel=channel), patch.dict(main.__globals__) as namespace:
                 namespace["request"] = Mock(return_value={"osUpdateChannel": channel})
                 with patch("builtins.print") as output:
                     self.assertEqual(main(["--channel", "-c"]), 0)
                     self.assertEqual(main(["--channel", "-l"]), 0)
-                self.assertEqual([call.args for call in output.call_args_list], [(branch,), ("beta",)])
+                self.assertEqual([call.args for call in output.call_args_list], [(branch,), ("Glacier Stable\nGlacier Pre-release",)])
 
     def test_reselecting_stable_does_not_start_a_transaction(self):
         with patch.dict(main.__globals__) as namespace:
