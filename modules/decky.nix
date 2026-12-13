@@ -1,6 +1,15 @@
 { config, lib, pkgs, ... }:
 let
   state = "/var/lib/decky-loader";
+  steamState = "${state}/steam-user";
+  user = config.systemPreferences.installation.username;
+  prepareState = pkgs.writeShellApplication {
+    name = "glacier-decky-prepare-state";
+    runtimeInputs = with pkgs; [ coreutils findutils ];
+    text = ''
+      set -- ${lib.escapeShellArgs [ state steamState user ]}
+    '' + builtins.readFile ./decky-migrate.sh;
+  };
   version = "3.3.1";
   loader = pkgs.stdenvNoCC.mkDerivation {
     pname = "decky-loader";
@@ -23,7 +32,7 @@ let
     };
   };
 in lib.mkIf config.systemPreferences.resolved.decky {
-  # Decky's documented Linux mode uses a supervisor and an unprivileged plugin account.
+  # Keep the previous service account and state available for system rollback.
   users.users.glacier-decky = {
     isSystemUser = true;
     group = "glacier-decky";
@@ -41,15 +50,16 @@ in lib.mkIf config.systemPreferences.resolved.decky {
     after = [ "network.target" "systemd-tmpfiles-setup.service" ];
     path = with pkgs; [ coreutils psmisc python3 systemd ];
     environment = {
-      PRIVILEGED_PATH = state;
-      UNPRIVILEGED_PATH = "${state}/homebrew";
-      UNPRIVILEGED_USER = "glacier-decky";
+      PRIVILEGED_PATH = steamState;
+      UNPRIVILEGED_PATH = "${steamState}/homebrew";
+      UNPRIVILEGED_USER = user;
       SERVER_HOST = "127.0.0.1";
       KEEP_SYSTEMD_SERVICE = "1";
       USE_CEF_CLOSE_WORKAROUND = "0";
       LINUX_SERVICE_MANAGER = "systemd";
     };
     serviceConfig = {
+      ExecStartPre = lib.getExe prepareState;
       ExecStart = "${loader}/bin/PluginLoader";
       WorkingDirectory = "${loader}/bin";
       Restart = "on-failure";
