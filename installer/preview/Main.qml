@@ -5,7 +5,56 @@ import "Storage.js" as Storage
 
 Window {
     id: app
-    title: "Glacier · Installer preview"
+    property QtObject live: null
+    title: live ? "Install Glacier" : "Glacier · Installer preview"
+    property var inventory: []
+    readonly property var devices: live ? inventory : simulation.disks
+    property string message: ""
+    property string stageText: ""
+    property string journal: ""
+    property bool scanning: false
+    property bool externalTool: false
+    function refresh() {
+        if (!live || scanning || busy) return
+        destination = -1
+        inventory = []
+        message = ""
+        scanning = true
+        live.scan()
+    }
+    function launchTool(tool, index) {
+        if (externalTool || busy || scanning) return
+        externalTool = true
+        live.tool(tool, index)
+    }
+    onClosing: event => { if (busy || externalTool) event.accepted = false }
+    Connections {
+        target: app.live
+        function onDrives(items) {
+            app.scanning = false
+            app.inventory = items
+            if (!items.length) app.message = "No drives found. Connect a drive and refresh."
+        }
+        function onProblem(reason) {
+            app.scanning = false
+            app.externalTool = false
+            if (app.page === "parted" && app.devices.length) app.menu()
+            app.message = reason
+        }
+        function onProgress(stage, line) {
+            if (stage) app.stageText = stage
+            app.journal = (app.journal + line + "\n").slice(-32768)
+        }
+        function onFinished(success) {
+            app.showLog = !success
+            app.page = success ? "complete" : "error"
+        }
+        function onReturned() {
+            app.externalTool = false
+            app.menu()
+            app.requestActivate()
+        }
+    }
     color: "#0b151f"
     minimumWidth: 640
     minimumHeight: 480
@@ -15,8 +64,9 @@ Window {
     property int chosen: 0
     property int mode: 0
     property int destination: -1
-    readonly property var eligible: simulation.disks.map((drive, index) => drive.protectedMedia ? -1 : index).filter(index => index >= 0)
-    property var disk: simulation.disks[Math.max(0, destination)]
+    readonly property var eligible: devices.map((drive, index) => drive.protectedMedia ? -1 : index).filter(index => index >= 0)
+    readonly property var disk: devices[Math.max(0, destination)] ||
+        ({path: "", model: "", parts: [], system: "", mb: 0, protectedMedia: true})
     property string eraseText: ""
     property bool showLog: false
     readonly property bool toolDialog: page === "parted" && content.item !== null && content.item.editing === true
@@ -37,6 +87,8 @@ Window {
         }
     }
     function menu() {
+        if (live) live.remember("", "")
+        message = ""
         destination = -1
         eraseText = ""
         showLog = false
@@ -44,7 +96,7 @@ Window {
         page = "menu"
     }
     function back() {
-        if (busy) return
+        if (busy || externalTool) return
         const index = sequence.indexOf(page)
         if (page === "parted") content.item.requestClose()
         else if (page === "repair") page = "mode"
@@ -53,6 +105,10 @@ Window {
         else menu()
     }
     function next() {
+        if (externalTool || busy) return
+        if (live && page === "menu" && chosen === 2) { close(); return }
+        if (live && page === "menu" && chosen === 3) { launchTool("terminal", -1); return }
+        if (live && page === "account" && proceed.enabled) content.item.save(live)
         if (page === "menu") page = ["welcome", "parted", "desktop", "terminal"][chosen]
         else if (page === "mode" && mode === 1) page = "repair"
         else if (page === "review" && proceed.enabled) ask("Erase and Install")
@@ -61,17 +117,18 @@ Window {
         else if (sequence.includes(page) && proceed.enabled) page = sequence[sequence.indexOf(page) + 1]
     }
     function ask(action) {
-        if (busy) return
+        if (busy || externalTool) return
         powerMenu.close()
         dialog.action = action
         dialog.danger = action === "Erase and Install"
         if (dialog.danger) {
             dialog.heading = "Erase " + disk.model + "?"
-            dialog.message = "This would permanently delete all partitions and files on " + Storage.capacity(disk.mb) +
-                    " (/dev/" + disk.path + "). This preview only simulates the installation."
+            dialog.message = "This will permanently delete all partitions and files on " + Storage.capacity(disk.mb) +
+                    " (/dev/" + disk.path + ")." + (live ? "\nDrive ID: " + (disk.identity.serial || disk.identity.wwn) :
+                    " This preview only simulates the installation.")
         } else {
             dialog.heading = action === "Restart" ? "Restart this computer?" : "Shut down this computer?"
-            dialog.message = "Unsaved changes would be lost. This preview will return to the installation menu."
+            dialog.message = live ? "Any unsaved changes will be lost." : "Unsaved changes would be lost. This preview will return to the installation menu."
         }
         dialog.open()
     }
@@ -99,13 +156,17 @@ Window {
         if (page !== "review") eraseText = ""
         powerMenu.close()
         if (capturing) return
+        if (live) {
+            if (page !== "review" && page !== "installing") live.remember("", "")
+            if (page === "disks" || page === "parted") refresh()
+        }
         if (page !== "terminal") panel.forceActiveFocus()
         fade.restart()
     }
     Shortcut {sequence: "Escape"; enabled: app.page !== "terminal" && !dialog.opened && !powerMenu.opened && !app.toolDialog; onActivated: app.back()}
     Shortcut {sequence: "Ctrl+Q"; onActivated: app.close()}
-    Shortcut {sequence: "F10"; enabled: !app.busy && !dialog.opened && !app.toolDialog && app.page !== "terminal"; onActivated: powerMenu.open()}
-    Shortcut {sequence: "Ctrl+F"; enabled: app.busy; onActivated: simulation.fail = true}
+    Shortcut {sequence: "F10"; enabled: !app.busy && !app.externalTool && !dialog.opened && !app.toolDialog && app.page !== "terminal"; onActivated: powerMenu.open()}
+    Shortcut {sequence: "Ctrl+F"; enabled: !app.live && app.busy; onActivated: simulation.fail = true}
     Image {
         anchors.fill: parent
         source: "assets/glacier-hero.jpg"
@@ -118,7 +179,8 @@ Window {
         width: app.page === "parted" ? 960 : 648
         height: app.page === "parted" ? 602 : 536
         scale: app.factor
-        visible: !["desktop", "terminal"].includes(app.page)
+        visible: !["desktop", "terminal"].includes(app.page) && !app.externalTool
+        enabled: !app.externalTool
         focus: true
         Keys.onPressed: event => {
             const enter = [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)
@@ -166,6 +228,22 @@ Window {
             visible: app.sequence.indexOf(app.page) > 0 || ["repair", "complete"].includes(app.page)
             text: app.page === "complete" ? "Main Menu" : "Back"
             onClicked: app.back()
+        }
+        GlacierButton {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 25
+            visible: !!app.live && app.page === "disks"
+            enabled: !app.scanning
+            text: "Refresh"
+            plain: true
+            onClicked: app.refresh()
+        }
+        Copy {
+            visible: !!app.live && app.page === "menu" && !!app.message
+            x: 25; y: parent.height - 67; width: 440
+            text: app.message
+            color: "#ffb1a9"
         }
         GlacierButton {
             id: proceed
@@ -292,19 +370,24 @@ Window {
             topPadding: 4
             spacing: 16
             Header {title: "Choose a destination"; subtitle: "Glacier will use the entire drive you select."}
-            Row {
+            ListView {
+                id: choices
+                width: Math.min(562, Math.max(1, app.devices.length) * 192 - 14)
+                height: 182
                 anchors.horizontalCenter: parent.horizontalCenter
+                clip: true
+                orientation: ListView.Horizontal
                 spacing: 14
-                Repeater {
-                    model: simulation.disks
-                    Drive {
-                        required property var modelData
-                        required property int index
-                        disk: modelData
-                        selected: app.destination === index
-                        onClicked: {app.destination = index; panel.forceActiveFocus()}
-                        Keys.onReturnPressed: click()
-                    }
+                model: app.devices
+                currentIndex: app.destination
+                ScrollBar.horizontal: ScrollBar {}
+                delegate: Drive {
+                    required property var modelData
+                    required property int index
+                    disk: modelData
+                    selected: app.destination === index
+                    onClicked: {app.destination = index; panel.forceActiveFocus()}
+                    Keys.onReturnPressed: click()
                 }
             }
             PartitionMap {
@@ -316,13 +399,15 @@ Window {
             Copy {
                 width: parent.width
                 visible: app.destination < 0
-                text: "Select a drive to see what’s on it."
+                text: app.scanning ? "Looking for drives…" : app.message ||
+                        (app.eligible.length ? "Select a drive to see what’s on it." :
+                         "Use an unmounted drive of at least 24 GiB with a hardware ID.")
             }
         }
     }
     Component {
         id: account
-        Account {sample: app.capturing}
+        Account {sample: app.capturing; production: !!app.live}
     }
     Component {
         id: review
@@ -337,8 +422,14 @@ Window {
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 5
-                    Copy {text: app.disk.model + "  ·  " + Storage.capacity(app.disk.mb); heading: true; font.pixelSize: 19}
+                    Copy {width: Math.min(390, implicitWidth); elide: Text.ElideRight; wrapMode: Text.NoWrap; text: app.disk.model + "  ·  " + Storage.capacity(app.disk.mb); heading: true; font.pixelSize: 19}
                     Copy {text: "/dev/" + app.disk.path + "  ·  " + app.disk.system}
+                    Copy {
+                        visible: !!app.live
+                        text: app.disk.identity ? "Drive ID: " + (app.disk.identity.serial || app.disk.identity.wwn) : ""
+                        width: Math.min(implicitWidth, 390)
+                        wrapMode: Text.NoWrap; elide: Text.ElideMiddle; font.pixelSize: 13
+                    }
                 }
             }
             PartitionMap {
@@ -381,12 +472,13 @@ Window {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: {
                         if (app.page === "complete") return "Installation on " + app.disk.model + " is complete.\nRemove the USB drive when the computer restarts."
+                        if (app.page === "error" && app.live) return "Installation did not finish. Check the log before retrying. The drive may have been modified."
                         if (app.page === "error") return "Glacier couldn’t write to " + app.disk.model + ". The drive was already formatted. Check its connection before trying again."
                         return app.disk.model + "  ·  /dev/" + app.disk.path
                     }
                 }
                 InstallProgress {width: 386; anchors.horizontalCenter: parent.horizontalCenter; visible: app.busy; paused: app.capturing}
-                Copy {width: parent.width; visible: app.busy; text: simulation.stages[simulation.stage]}
+                Copy {width: parent.width; visible: app.busy; text: app.live ? app.stageText : simulation.stages[simulation.stage]}
                 GlacierButton {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: app.showLog ? "Hide installation log" : "Show installation log"
@@ -410,7 +502,9 @@ Window {
                             color: "#d5e1e7"
                             font.family: "IBM Plex Mono"
                             font.pixelSize: 13
-                            text: "Preview · /dev/" + app.disk.path + "\n" + simulation.stages.slice(0, simulation.stage+1).join("\n") +
+                            textFormat: TextEdit.PlainText
+                            wrapMode: TextEdit.Wrap
+                            text: app.live ? app.journal : "Preview · /dev/" + app.disk.path + "\n" + simulation.stages.slice(0, simulation.stage+1).join("\n") +
                                   (app.page === "error" ? "\nWrite failed (I/O error)" : "")
                             onTextChanged: cursorPosition = length
                         }
@@ -427,9 +521,33 @@ Window {
     }
     Component {
         id: parted
-        DiskUtility {
-            disks: simulation.disks
-            onDismissed: app.menu()
+        Loader {
+            sourceComponent: app.devices.length ? browser : empty
+            readonly property bool editing: item && item.editing === true
+            function requestClose() { if (app.devices.length) item.requestClose(); else app.menu() }
+            function preview(name) { item.preview(name) }
+            Component {
+                id: empty
+                Column {
+                    topPadding: 230; spacing: 20
+                    Copy {width: parent.width; text: app.scanning ? "Looking for drives…" : app.message}
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 10
+                        GlacierButton {text: "Close"; onClicked: app.menu()}
+                        GlacierButton {text: "Refresh"; enabled: !app.scanning; onClicked: app.refresh()}
+                    }
+                }
+            }
+            Component {
+                id: browser
+                DiskUtility {
+                    disks: app.devices
+                    production: !!app.live
+                    onManage: index => app.launchTool("parted", index)
+                    onDismissed: app.menu()
+                }
+            }
         }
     }
     AbstractButton {
@@ -455,6 +573,7 @@ Window {
     }
     AbstractButton {
         id: power
+        visible: !app.externalTool
         width: 46
         height: 46
         anchors.right: parent.right
@@ -512,9 +631,15 @@ Window {
         scale: Math.max(0.85, Math.min(1.6, app.factor))
         onConfirmed: {
             if (danger) {
+                const phrase = app.eraseText
+                app.journal = ""
+                app.stageText = "Starting installation…"
                 app.page = "installing"
-                simulation.begin(app.failDemo)
-            } else app.menu()
+                if (app.live) {
+                    app.live.install(app.destination, phrase)
+                } else simulation.begin(app.failDemo)
+            } else if (app.live) app.live.tool(action, -1)
+            else app.menu()
         }
     }
 }

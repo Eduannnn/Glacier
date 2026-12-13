@@ -6,6 +6,8 @@ Item {
     id: utility
     objectName: "diskUtility"
     required property var disks
+    property bool production: false
+    signal manage(int index)
     signal dismissed()
     property int current: 0
     property int selection: 0
@@ -14,7 +16,7 @@ Item {
     readonly property var drive: snapshots[snapshots.length - 1][current]
     readonly property var part: drive.parts[selection]
     readonly property bool editing: editor.visible || confirmation.visible
-    readonly property bool writable: !drive.protectedMedia && !!part
+    readonly property bool writable: !production && !drive.protectedMedia && !!part
     property bool applied: false
     function requestClose() {
         if (!pending) dismissed()
@@ -59,20 +61,23 @@ Item {
         bottomLeftRadius: 20
         color: "#1e2228"
         Copy {x: 26; y: 25; text: "Parted"; heading: true; font.pixelSize: 24}
-        Column {
+        ListView {
             x: 12; y: 79
+            width: 224; height: parent.height - 167
+            clip: true
             spacing: 5
-            Repeater {
-                model: utility.disks
-                Column {
+            ScrollBar.vertical: ScrollBar {}
+            model: utility.disks
+            delegate: Column {
                     id: group
                     required property int index
                     required property var modelData
+                    readonly property bool external: utility.production ? !!modelData.external : !!modelData.protectedMedia
                     Item {
                         width: 224
-                        visible: group.index === 0 || group.modelData.protectedMedia === true
+                        visible: group.index === 0 || (group.external && !(utility.production ? utility.disks[group.index-1].external : utility.disks[group.index-1].protectedMedia))
                         height: group.index ? 56 : 30
-                        Caption {x: 13; y: parent.height - 27; text: group.index ? "External" : "Internal"}
+                        Caption {x: 13; y: parent.height - 27; text: group.external ? "External" : "Internal"}
                     }
                     AbstractButton {
                         id: device
@@ -88,35 +93,34 @@ Item {
                         Image {
                             x: 10; y: 13
                             width: 40; height: 40
-                            source: group.modelData.protectedMedia ? "assets/usb.svg" : "assets/drive.svg"
+                            source: group.external ? "assets/usb.svg" : "assets/drive.svg"
                             sourceSize.width: 100
                         }
                         Column {
                             x: 60
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 3
-                            Copy {heading: true; font.pixelSize: 15; text: group.modelData.model}
+                            Copy {heading: true; font.pixelSize: 15; width: 157; elide: Text.ElideRight; wrapMode: Text.NoWrap; horizontalAlignment: Text.AlignLeft; text: group.modelData.model}
                             Caption {
                                 color: "#c4d2df"
                                 text: Storage.capacity(group.modelData.mb) + "  ·  " + group.modelData.connection
                             }
                         }
                     }
-                }
             }
         }
         Column {
             x: 25; y: parent.height - 75
             spacing: 5
-            Copy {text: "Preview"; heading: true; color: "#b9eff6"; font.pixelSize: 14}
-            Caption {text: "Sample drives only"}
+            Copy {text: utility.production ? "Glacier" : "Preview"; heading: true; color: "#b9eff6"; font.pixelSize: 14}
+            Caption {text: utility.production ? "Disk management" : "Sample drives only"}
         }
     }
     Item {
         x: 278; y: 23
         width: parent.width - x - 30
         height: parent.height - y - 23
-        Copy {text: utility.drive.model; heading: true; font.pixelSize: 24}
+        Copy {width: 470; wrapMode: Text.NoWrap; elide: Text.ElideRight; horizontalAlignment: Text.AlignLeft; text: utility.drive.model; heading: true; font.pixelSize: 24}
         Copy {
             y: 38
             text: "/dev/" + utility.drive.path + "  ·  " + utility.drive.connection
@@ -139,7 +143,21 @@ Item {
                 partitions.positionViewAtIndex(index, ListView.Contain)
             }
         }
+        GlacierButton {
+            y: 135
+            visible: utility.production
+            enabled: !utility.drive.protectedMedia
+            primary: true
+            text: "Edit in GParted…"
+            onClicked: utility.manage(utility.current)
+        }
+        Copy {
+            visible: utility.production
+            x: 200; y: 144
+            text: utility.drive.protectedMedia ? utility.drive.system : "Review and apply partition changes in GParted."
+        }
         Row {
+            visible: !utility.production
             y: 135
             spacing: 9
             GlacierButton {
@@ -161,6 +179,7 @@ Item {
         GlacierButton {
             y: 135
             anchors.right: parent.right
+            visible: !utility.production
             text: "Undo"
             plain: true
             enabled: utility.pending > 0
@@ -215,7 +234,7 @@ Item {
                             text: partition.modelData.name; heading: true; font.pixelSize: 15
                         }
                         Caption {
-                            text: partition.modelData.number ? Storage.path(utility.drive, partition.modelData)
+                            text: utility.production ? (partition.modelData.path || "No partition table found") : partition.modelData.number ? Storage.path(utility.drive, partition.modelData)
                                   : utility.drive.protectedMedia ? "Reserved on installer USB" : "Available for a new partition"
                             color: "#bfccd7"
                         }
@@ -233,7 +252,7 @@ Item {
         Copy {
             anchors.bottom: parent.bottom; anchors.bottomMargin: 9
             font.pixelSize: 14
-            text: utility.pending ? utility.pending + (utility.pending === 1 ? " pending change" : " pending changes")
+            text: utility.production ? (utility.drive.protectedMedia ? "Protected drive" : "Select a drive to manage its partitions.") : utility.pending ? utility.pending + (utility.pending === 1 ? " pending change" : " pending changes")
                   : utility.applied ? "Changes applied to sample drives" : "No pending changes"
         }
         Row {
@@ -242,7 +261,7 @@ Item {
             spacing: 10
             GlacierButton {text: "Close"; onClicked: utility.requestClose()}
             GlacierButton {
-                text: "Apply Changes…"; primary: true
+                visible: !utility.production; text: "Apply Changes…"; primary: true
                 enabled: utility.pending > 0
                 onClicked: confirmation.ask("Apply")
             }

@@ -1,6 +1,6 @@
 { modulesPath, pkgs, lib, source, nixpkgs, closures, ... }:
 let
-  release = builtins.fromJSON (builtins.readFile ../schema/release.json);
+  ui = ./preview;
   backend = import ../apps/package.nix {
     inherit pkgs;
     name = "nixos-installation-backend";
@@ -15,17 +15,21 @@ let
     name = "nixos-installation-gui";
     entry = ./wizard.py;
     gui = true;
-    tools = with pkgs; [ systemd ];
+    tools = with pkgs; [ systemd kdePackages.konsole gparted ];
+    qtInputs = with pkgs.qt6; [ qtdeclarative qtsvg qtwayland ];
   };
   launch = pkgs.writeShellScriptBin "install-system" ''
+    export GLACIER_UI=${ui}
+    export QT_QUICK_CONTROLS_STYLE=Basic
+    export QT_QUICK_BACKEND=software
     export NIXOS_INSTALLATION_BACKEND=${lib.getExe backend}
     exec ${lib.getExe gui} "$@"
   '';
   desktop = pkgs.makeDesktopItem {
     name = "install-system";
-    desktopName = "Install NixOS";
+    desktopName = "Install Glacier";
     exec = lib.getExe launch;
-    icon = "system-software-install";
+    icon = "${ui}/assets/glacier-icon.png";
     categories = [ "System" ];
   };
 in {
@@ -34,7 +38,7 @@ in {
     (modulesPath + "/installer/cd-dvd/installation-cd-graphical-base.nix")
   ];
 
-  image.baseName = lib.mkForce "glacier-${release.version}-x86_64-linux";
+  image.baseName = lib.mkForce "glacier-1.1.0-installer-test-x86_64-linux";
   isoImage = {
     edition = "gaming";
     makeBiosBootable = false;
@@ -44,8 +48,17 @@ in {
   environment.etc."installation-source".source = source;
   environment.etc."installation-nixpkgs".source = nixpkgs.outPath;
   environment.systemPackages = [ desktop launch pkgs.nix pkgs.kdePackages.konsole ];
-  environment.etc."xdg/autostart/install-system.desktop".source =
-    "${desktop}/share/applications/install-system.desktop";
+  security.polkit.enable = true;
+  environment.etc."xdg/autostart/install-system.desktop".text = ''
+    [Desktop Entry]
+    Type=Application
+    Name=Install Glacier
+    Exec=${pkgs.writeShellScript "glacier-live-start" ''
+      mkdir -p "$HOME/Desktop"
+      install -m 755 ${desktop}/share/applications/install-system.desktop "$HOME/Desktop/Install Glacier.desktop"
+      exec ${lib.getExe launch}
+    ''}
+  '';
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   services.desktopManager.plasma6 = { enable = true; enableQt5Integration = false; };

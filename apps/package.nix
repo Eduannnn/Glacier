@@ -1,4 +1,4 @@
-{ pkgs, name, entry, files ? [], gui ? false, tools ? [] }:
+{ pkgs, name, entry, files ? [], gui ? false, tools ? [], qtInputs ? [] }:
 let
   pristine = import pkgs.path { inherit (pkgs.stdenv.hostPlatform) system; };
   python = if gui then pristine.python3.withPackages (p: [ p.pyqt6 ]) else pkgs.python3;
@@ -7,7 +7,7 @@ in pkgs.stdenvNoCC.mkDerivation {
   meta.mainProgram = name;
   dontUnpack = true;
   nativeBuildInputs = [ pkgs.makeWrapper ] ++ pkgs.lib.optional gui pkgs.qt6.wrapQtAppsHook;
-  buildInputs = pkgs.lib.optional gui pkgs.qt6.qtbase;
+  buildInputs = pkgs.lib.optional gui pkgs.qt6.qtbase ++ qtInputs;
   dontWrapQtApps = true;
   installPhase = ''
     runHook preInstall

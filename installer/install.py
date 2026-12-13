@@ -17,7 +17,7 @@ from preferences import FIELDS, decode, validate
 
 SOURCE = Path("/etc/installation-source")
 NIXPKGS = Path("/etc/installation-nixpkgs")
-DEVICE_FIELDS = "PATH,TYPE,MODEL,SIZE,SERIAL,WWN,MAJ:MIN,RO,RM,MOUNTPOINTS"
+DEVICE_FIELDS = "PATH,TYPE,MODEL,SIZE,SERIAL,WWN,MAJ:MIN,RO,RM,MOUNTPOINTS,TRAN,FSTYPE,PARTN,PARTLABEL,PARTTYPE,LABEL,UUID,PARTUUID"
 
 
 def run(*args, **kwargs):
@@ -36,26 +36,75 @@ def walk(device):
         yield from walk(child)
 
 
-def disks():
-    rows = json.loads(output("lsblk", "--json", "--bytes", "--tree", "--output", DEVICE_FIELDS))
-    eligible = {}
-    for disk in rows["blockdevices"]:
-        if (
-            disk["type"] != "disk" or disk["ro"] or disk["size"] < 24 * 1024 ** 3
-            or not (disk["serial"] or disk["wwn"])
-            or any(
-                any(item.get("mountpoints") or []) or item["type"] not in {"disk", "part"}
-                or any((Path("/sys/dev/block") / item["maj:min"] / "holders").glob("*"))
-                for item in walk(disk)
-            )
-        ):
+def describe(disk):
+    """Read the same device tree for the UI and the privileged recheck."""
+    children = list(walk(disk))
+    mounts = {mp for node in children for mp in node.get("mountpoints") or [] if mp}
+    media = any(item.get("fstype") == "iso9660" for item in children) or any(
+        mp == "/iso" or mp.startswith(("/iso/", "/run/initramfs/", "/run/iso/"))
+        for mp in mounts)
+    reason = ""
+    if media:
+        reason = "Live media · Locked"
+    elif disk["ro"] or disk["type"] != "disk":
+        reason = "Read-only"
+    elif mounts or any(node["type"] not in {"disk", "part"} or
+                       any((Path("/sys/dev/block") / node["maj:min"] / "holders").glob("*"))
+                       for node in children):
+        reason = "In use"
+    elif not (disk["serial"] or disk["wwn"]):
+        reason = "No hardware ID"
+    elif disk["size"] < 24 * 1024 ** 3:
+        reason = "Below 24 GiB"
+    # Include kernel disk sequence and partition identities in the snapshot.
+    # A replacement or a repartition between scan and install invalidates it.
+    sequence = Path("/sys/dev/block") / disk["maj:min"] / "diskseq"
+    identity = {key: disk[key] for key in ("path", "model", "size", "serial", "wwn", "maj:min", "rm")}
+    identity["sequence"] = sequence.read_text().strip() if sequence.exists() else None
+    identity["layout"] = [{k: item.get(k) for k in ("path", "size", "partuuid", "uuid", "fstype")}
+                          for item in children]
+    parts = []
+    colors = ["#bca0fa", "#77d4f3", "#71d9ae", "#ffc688", "#f0a5c3"]
+    for item in children:
+        if item["type"] != "part" and not (len(children) == 1 and item.get("fstype")):
             continue
-        info = os.stat(disk["path"])
-        if stat.S_ISBLK(info.st_mode):
-            eligible[disk["path"]] = {key: disk[key] for key in (
-                "path", "model", "size", "serial", "wwn", "maj:min", "rm"
-            )}
-    return eligible
+        kind = (item.get("parttype") or "").lower()
+        number = item.get("partn") or 1
+        name = {"c12a7328-f81f-11d2-ba4b-00a0c93ec93b": "Startup files",
+                "de94bba4-06d1-4d40-a16a-bfd50179d6ac": "Recovery tools"}.get(kind)
+        parts.append(dict(name=name or item.get("label") or item.get("partlabel") or f"Partition {number}",
+                          path=item["path"], number=number, mb=item["size"]/1e6,
+                          format=(item.get("fstype") or "Unknown").upper(),
+                          color=colors[len(parts) % len(colors)]))
+    if not parts:
+        parts.append(dict(name="No partitions detected", number=0, mb=disk["size"]/1e6,
+                          format="", color="#768391"))
+    transport = (disk.get("tran") or "disk").upper()
+    return dict(identity=identity, model=disk["model"] or "Storage device",
+                path=Path(disk["path"]).name, mb=disk["size"]/1e6, connection=transport,
+                external=transport == "USB" or bool(disk["rm"]), media=media,
+                system=reason or ("Partitioned" if parts[0]["number"] else "No partitions"),
+                protectedMedia=bool(reason), parts=parts)
+
+
+def inventory():
+    rows = json.loads(output("lsblk", "--json", "--bytes", "--tree", "--output", DEVICE_FIELDS))
+    result = []
+    for disk in rows["blockdevices"]:
+        if disk["type"] not in ("disk", "rom") or not disk["size"]:
+            continue
+        if stat.S_ISBLK(os.stat(disk["path"]).st_mode):
+            result.append(describe(disk))
+    return sorted(result, key=lambda row: (row["external"], row["path"]))
+
+
+def disks():
+    return {row["identity"]["path"]: row["identity"] for row in inventory()
+            if not row["protectedMedia"]}
+
+
+def stage(message):
+    print("GLACIER_STAGE " + message, flush=True)
 
 
 def detect_graphics():
@@ -89,6 +138,7 @@ def partitions(target):
 def install(request):
     if os.geteuid() != 0 or not SOURCE.is_dir() or not Path("/sys/firmware/efi/efivars").is_dir():
         raise ValueError("Run installation from the live USB in UEFI mode.")
+    stage("Checking the selected drive…")
     expected = request["disk"]
     target = expected["path"]
     if request["confirm"] != f"ERASE {Path(target).name}":
@@ -129,6 +179,7 @@ def install(request):
 
 def write_system(target, root, username, hashed, settings, graphics):
     print(f"Preparing confirmed target {target}", flush=True)
+    stage("Creating partitions…")
     run("sgdisk", "--zap-all", target)
     run("sgdisk", "--new=1:0:+2G", "--typecode=1:ef00", "--change-name=1:NixOS EFI",
         "--new=2:0:0", "--typecode=2:8300", "--change-name=2:NixOS root", target)
@@ -136,12 +187,14 @@ def write_system(target, root, username, hashed, settings, graphics):
     run("udevadm", "settle")
     parts = partitions(target)
     esp, system = parts["1"], parts["2"]
+    stage("Formatting the selected drive…")
     run("mkfs.fat", "-F", "32", esp)
     run("mkfs.ext4", "-F", system)
     run("mount", "-t", "ext4", system, str(root))
     try:
         (root / "boot").mkdir()
         run("mount", "-t", "vfat", esp, str(root / "boot"))
+        stage("Preparing system configuration…")
         config = root / "etc/nixos"
         shutil.copytree(SOURCE, config, symlinks=True, ignore=shutil.ignore_patterns(
             ".git", ".github", "result*", "candidate-settings.json",
@@ -183,7 +236,7 @@ def write_system(target, root, username, hashed, settings, graphics):
         cached_input = f"path:{NIXPKGS.resolve()}?" + urlencode({
             key: pin[key] for key in ("rev", "narHash", "lastModified")
         })
-        print("Building the installed system", flush=True)
+        stage("Building Glacier…")
         system_path = output(
             "nix", "build", "--no-link", "--print-out-paths", "--no-write-lock-file",
             "--override-input", "nixpkgs", cached_input,
@@ -191,8 +244,15 @@ def write_system(target, root, username, hashed, settings, graphics):
         ).strip()
         if not re.fullmatch(r"/nix/store/[a-z0-9]{32}-nixos-system-[^/\n]+", system_path):
             raise ValueError("The build did not return a NixOS system.")
+        stage("Installing Glacier and the bootloader…")
         run("nixos-install", "--root", str(root), "--system", system_path, "--no-root-passwd",
             "--no-channel-copy")
+        stage("Verifying the installation…")
+        profile = root / "nix/var/nix/profiles/system"
+        if not profile.is_symlink() or not (root / system_path.lstrip("/") / "init").exists():
+            raise ValueError("The installed system profile could not be verified.")
+        if not any((root / "boot/EFI").rglob("*.efi")):
+            raise ValueError("The EFI bootloader could not be verified.")
         run("sync")
     finally:
         run("umount", "--recursive", str(root))
@@ -201,7 +261,9 @@ def write_system(target, root, username, hashed, settings, graphics):
 
 def main():
     try:
-        if sys.argv[1:] == ["disks"]:
+        if sys.argv[1:] == ["inventory"]:
+            print(json.dumps(inventory()))
+        elif sys.argv[1:] == ["disks"]:
             print(json.dumps({"disks": list(disks().values()), "graphics": detect_graphics()}))
         elif sys.argv[1:] == ["install"]:
             data = sys.stdin.buffer.readline(65537)

@@ -20,18 +20,18 @@ AbstractButton {
         spacing: 5
         Image {
             anchors.horizontalCenter: parent.horizontalCenter
-            source: tile.enabled ? "assets/drive.svg" : "assets/usb.svg"
+            source: tile.disk.media || tile.disk.external || tile.disk.system === "Glacier USB" ? "assets/usb.svg" : "assets/drive.svg"
             sourceSize.width: 192
             width: 66
             height: 66
             mipmap: true
         }
-        Copy {width: parent.width; text: tile.disk.model; heading: true; font.pixelSize: 15}
+        Copy {width: parent.width - 10; x: 5; elide: Text.ElideRight; wrapMode: Text.NoWrap; text: tile.disk.model; heading: true; font.pixelSize: 15}
         Copy {width: parent.width; text: Storage.capacity(tile.disk.mb); font.pixelSize: 14}
         Copy {width: parent.width; text: "/dev/" + tile.disk.path; font.pixelSize: 13}
         Copy {
             width: parent.width
-            text: tile.enabled ? tile.disk.system : "Installer USB · Locked"
+            text: tile.disk.system === "Glacier USB" ? "Installer USB · Locked" : tile.disk.system
             color: tile.enabled ? "#b9eff6" : "#c3cbd3"
             font.pixelSize: 13
         }

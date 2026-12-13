@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import "Storage.js" as Storage
 
 Column {
@@ -9,7 +10,7 @@ Column {
     property int selectedIndex: -1
     property int barHeight: 9
     spacing: 10
-    readonly property int total: parts.reduce((sum, part) => sum + part.mb, 0)
+    readonly property real total: parts.reduce((sum, part) => sum + part.mb, 0)
     readonly property real gap: Math.min(3, width / (3 * parts.length))
     // Reserve a few pixels for partitions smaller than a pixel at this scale.
     readonly property real minimum: Math.min(barHeight, width / (2 * parts.length))
@@ -37,14 +38,17 @@ Column {
             }
         }
     }
-    Row {
+    ListView {
         width: parent.width
+        height: 52
+        clip: true
+        orientation: ListView.Horizontal
         visible: map.legend
-        Repeater {
-            model: map.parts
-            Item {
+        ScrollBar.horizontal: ScrollBar {}
+        model: map.parts
+        delegate: Item {
                 required property var modelData
-                width: map.width / map.parts.length
+                width: map.width / Math.min(3, map.parts.length)
                 height: 43
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -58,14 +62,15 @@ Column {
                     }
                     Column {
                         spacing: 3
-                        Copy {text: modelData.name; heading: true; font.pixelSize: 14}
+                        width: Math.min(parent.parent.width - 23, Math.max(title.implicitWidth, detail.implicitWidth))
+                        Copy {id: title; width: parent.width; horizontalAlignment: Text.AlignLeft; elide: Text.ElideRight; wrapMode: Text.NoWrap; text: modelData.name; heading: true; font.pixelSize: 14}
                         Copy {
+                            id: detail; width: parent.width; horizontalAlignment: Text.AlignLeft; elide: Text.ElideRight; wrapMode: Text.NoWrap
                             font.pixelSize: 13
                             text: Storage.capacity(modelData.mb) + (modelData.format ? "  ·  " + modelData.format : "")
                         }
                     }
                 }
-            }
         }
     }
 }

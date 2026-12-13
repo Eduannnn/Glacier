@@ -2,9 +2,10 @@
 
 // The preview uses decimal megabytes, matching the capacities on the drives.
 function capacity(mb) {
-    if (mb >= 1000000 && mb % 1000000 === 0) return mb / 1000000 + " TB"
-    if (mb >= 1000) return mb / 1000 + " GB"
-    return mb + " MB"
+    if (mb >= 1000000) return Number((mb / 1000000).toFixed(2)) + " TB"
+    if (mb >= 1000) return Number((mb / 1000).toFixed(2)) + " GB"
+    if (mb < 1) return Math.ceil(mb * 1000) + " KB"
+    return Number(mb.toFixed(1)) + " MB"
 }
 
 function freeSpace(mb) {

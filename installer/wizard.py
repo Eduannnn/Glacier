@@ -1,211 +1,150 @@
-"""Live desktop installer for the pinned NixOS gaming system."""
+"""Qt Quick live session. The standalone preview never imports this bridge."""
 import json
 import os
 import sys
 from pathlib import Path
-from zoneinfo import available_timezones
 
-from PyQt6.QtCore import QProcess, Qt
-from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFormLayout, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget,
-)
-
-from appearance import apply_appearance
-from preferences import FIELDS, validate
-
-BACKEND = os.environ["NIXOS_INSTALLATION_BACKEND"]
+from PyQt6.QtCore import QObject, QProcess, QLockFile, QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QGuiApplication, QFont, QFontDatabase
+from PyQt6.QtQml import QQmlApplicationEngine
+from PyQt6.QtQuick import QQuickWindow
 
 
-def enum_box(field):
-    box = QComboBox()
-    box.addItems(FIELDS[field]["enum"])
-    return box
+class Live(QObject):
+    drives = pyqtSignal("QVariantList")
+    progress = pyqtSignal(str, str)
+    finished = pyqtSignal(bool)
+    problem = pyqtSignal(str)
+    returned = pyqtSignal()
 
-
-class Installer(QWidget):
-    def __init__(self):
+    def __init__(self, backend):
         super().__init__()
-        self.setWindowTitle("Install NixOS")
-        self.resize(760, 700)
-        self.disk = QComboBox()
-        self.refresh = QPushButton("Refresh disks")
-        self.username = QLineEdit()
-        self.host = QLineEdit("nixos")
-        self.password = QLineEdit()
-        self.password_again = QLineEdit()
-        for field in (self.password, self.password_again):
-            field.setEchoMode(QLineEdit.EchoMode.Password)
-            field.setMaxLength(256)
-        self.timezone = QComboBox()
-        self.timezone.setEditable(True)
-        self.timezone.addItems(sorted(available_timezones()))
-        self.timezone.setCurrentText("Etc/UTC")
-        self.keyboard = enum_box("keyboard")
-        self.locale = enum_box("locale")
-        self.graphics = QComboBox()
-        for key, label in [
-            ("auto", "Automatic"), ("mesa", "Mesa (AMD, Intel or virtual GPU)"),
-            ("nvidia-open", "NVIDIA with open kernel modules"),
-            ("nvidia-proprietary", "NVIDIA with proprietary kernel modules"),
-        ]:
-            self.graphics.addItem(label, key)
-        self.detected = QLabel()
-        self.autologin = QCheckBox("Start Steam automatically without a Linux login")
-        self.autologin.setChecked(True)
-        self.decky = QCheckBox("Install Decky Loader for Steam plugins")
-        self.decky.setToolTip("Requires internet access. Only install plugins you trust.")
-        self.swap_size = QSpinBox()
-        swap = FIELDS["swapGiB"]
-        self.swap_size.setRange(swap["minimum"], swap["maximum"])
-        self.swap_size.setValue(swap["default"])
-        self.swap_size.setSuffix(" GiB")
-        self.swap_size.setSpecialValueText("Disabled")
-        self.confirm = QLineEdit()
-        self.wipe = QLabel()
-        self.wipe.setWordWrap(True)
-        self.form = QWidget()
-        form = QFormLayout(self.form)
-        for label, field in [
-            ("Target disk", self.disk), ("", self.refresh), ("Username", self.username),
-            ("Linux password", self.password), ("Repeat password", self.password_again),
-            ("Hostname", self.host), ("Time zone", self.timezone), ("Keyboard layout", self.keyboard),
-            ("Language", self.locale), ("Graphics profile", self.graphics), ("Detected", self.detected),
-            ("Startup", self.autologin), ("Optional software", self.decky), ("Swap size", self.swap_size), ("", self.wipe), ("Confirm disk erase", self.confirm),
-        ]:
-            form.addRow(label, field)
-        self.start = QPushButton("Erase selected disk and install")
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        self.progress = QProgressBar()
-        self.progress.hide()
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.document().setMaximumBlockCount(500)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.form)
-        layout.addWidget(self.start)
-        layout.addWidget(self.status)
-        layout.addWidget(self.progress)
-        layout.addWidget(self.log, 1)
-        self.restart = QPushButton("Restart")
-        self.restart.hide()
-        layout.addWidget(self.restart)
-        self.restart.clicked.connect(lambda: QProcess.startDetached("systemctl", ["reboot"]))
-        self.refresh.clicked.connect(self.reload)
-        self.disk.currentIndexChanged.connect(self.selected)
-        self.confirm.textChanged.connect(self.confirmed)
-        self.start.clicked.connect(self.install)
-        self.lookup = QProcess(self)
-        self.lookup.finished.connect(self.populate)
-        self.lookup.errorOccurred.connect(lambda _: self.status.setText(self.lookup.errorString()))
+        self.backend = backend
+        self.account = None
+        self.rows = []
+        self.job = ""
         self.process = QProcess(self)
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.process.readyReadStandardOutput.connect(self.drain)
-        self.process.finished.connect(self.finished)
-        self.process.errorOccurred.connect(lambda _: self.failed(self.process.errorString()))
-        self.reload()
+        self.process.finished.connect(self.done)
+        self.process.errorOccurred.connect(self.error)
 
-    def reload(self):
-        self.refresh.setEnabled(False)
-        self.disk.clear()
-        self.disk.addItem("Select a disk", None)
-        self.status.setText("Looking for eligible disks…")
-        self.lookup.start(BACKEND, ["disks"])
-
-    def populate(self, code, _status):
-        self.refresh.setEnabled(True)
-        if code:
-            self.status.setText(bytes(self.lookup.readAllStandardError()).decode(errors="replace"))
+    def start(self, action, program, args, data=None):
+        if self.job:
             return
-        found = json.loads(bytes(self.lookup.readAllStandardOutput()))
-        self.detected.setText(found["graphics"])
-        for disk in found["disks"]:
-            label = f'{disk["path"]} • {disk["model"] or "Disk"} • {disk["size"] / 10**9:.1f} GB'
-            label += f' • {disk["wwn"] or disk["serial"]}'
-            self.disk.addItem(label, disk)
-        self.status.setText(
-            "Select the disk you want to erase." if found["disks"] else
-            "No eligible disks. Use an unmounted disk of at least 24 GiB with a hardware identifier."
-        )
-
-    def selected(self):
-        self.confirm.clear()
-        disk = self.disk.currentData()
-        self.wipe.setText(
-            f'Every partition and file on {disk["path"]} will be erased. Type ERASE {Path(disk["path"]).name} to continue.'
-            if disk else ""
-        )
-        self.confirmed()
-
-    def confirmed(self):
-        disk = self.disk.currentData()
-        self.start.setEnabled(bool(disk and self.confirm.text() == f'ERASE {Path(disk["path"]).name}'))
-
-    def install(self):
-        password = self.password.text()
-        if password != self.password_again.text() or len(password) < 8:
-            QMessageBox.warning(self, "Check password", "Enter matching passwords of at least eight characters.")
-            return
-        try:
-            values = validate({
-                "hostname": self.host.text(), "timezone": self.timezone.currentText(),
-                "keyboard": self.keyboard.currentText(), "locale": self.locale.currentText(),
-                "autoLogin": self.autologin.isChecked(), "decky": self.decky.isChecked(),
-                "swapGiB": self.swap_size.value(),
-            })
-        except ValueError as exc:
-            QMessageBox.warning(self, "Check preferences", str(exc))
-            return
-        disk = self.disk.currentData()
-        if QMessageBox.question(
-            self, "Confirm disk erase", f'Erase {self.disk.currentText()} and install NixOS?',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        ) != QMessageBox.StandardButton.Yes:
-            return
-        request = dict(values, disk=disk, password=password, username=self.username.text(),
-                       confirm=self.confirm.text(), graphics=self.graphics.currentData())
-        self.password.clear()
-        self.password_again.clear()
-        self.form.setEnabled(False)
-        self.start.setEnabled(False)
-        self.progress.setRange(0, 0)
-        self.progress.show()
-        self.log.clear()
-        self.status.setText("Installing. Leave the installer open until it finishes.")
-        self.process.start("sudo", ["-n", BACKEND, "install"])
-        self.process.write(json.dumps(request).encode() + b"\n")
+        self.job = action
+        self.buffer = bytearray()
+        self.process.start(program, args)
+        if data is not None:
+            self.process.write(json.dumps(data).encode() + b"\n")
         self.process.closeWriteChannel()
 
-    def drain(self):
-        self.log.moveCursor(self.log.textCursor().MoveOperation.End)
-        self.log.insertPlainText(bytes(self.process.readAllStandardOutput()).decode(errors="replace"))
+    @pyqtSlot()
+    def scan(self):
+        if not self.job:
+            self.rows = []
+            self.start("scan", self.backend, ["inventory"])
 
-    def finished(self, code, status):
-        self.drain()
-        if status != QProcess.ExitStatus.NormalExit or code:
-            self.failed("Installation stopped. Review the details below before retrying.")
+    @pyqtSlot(str, str)
+    def remember(self, username, password):
+        self.account = (username, password) if username and password else None
+
+    @pyqtSlot(int, str)
+    def install(self, index, phrase):
+        if self.job or not self.account or not 0 <= index < len(self.rows):
+            self.progress.emit("", "Select the destination and enter the account details again.")
+            self.finished.emit(False)
             return
-        self.progress.hide()
-        self.restart.show()
-        self.status.setText("Installation complete. Restart and remove the installation media.")
+        row = self.rows[index]
+        username, password = self.account
+        self.account = None
+        if row["protectedMedia"] or phrase != "ERASE " + row["path"]:
+            self.progress.emit("", "The destination confirmation did not match.")
+            self.finished.emit(False)
+            return
+        request = dict(username=username, password=password, disk=row["identity"], confirm=phrase,
+                       hostname="nixos", timezone="Etc/UTC", keyboard="us", locale="en_US.UTF-8",
+                       autoLogin=True, decky=False, graphics="auto")
+        self.start("install", "sudo", ["-n", "systemd-inhibit", "--what=sleep:shutdown:idle",
+                   "--who=Glacier", "--why=Installing Glacier", self.backend, "install"], request)
 
-    def failed(self, message):
-        self.progress.hide()
-        self.form.setEnabled(True)
-        self.confirm.clear()
-        self.status.setText(message)
+    @pyqtSlot(str, int)
+    def tool(self, name, index):
+        if name == "terminal":
+            self.start(name, "konsole", ["--separate", "--workdir", str(Path.home())])
+        elif name == "parted" and 0 <= index < len(self.rows):
+            row = self.rows[index]
+            if not row["protectedMedia"]:
+                self.selected = row["identity"]
+                self.start("recheck", self.backend, ["inventory"])
+        elif name in ("Restart", "Shut Down"):
+            self.start("power", "systemctl", ["reboot" if name == "Restart" else "poweroff"])
 
-    def closeEvent(self, event):
-        if self.process.state() != QProcess.ProcessState.NotRunning:
-            event.ignore()
+    def drain(self):
+        self.buffer.extend(bytes(self.process.readAllStandardOutput()))
+        if self.job == "install":
+            while b"\n" in self.buffer:
+                line, _, self.buffer = self.buffer.partition(b"\n")
+                text = line.decode(errors="replace").strip()
+                self.progress.emit(text[14:] if text.startswith("GLACIER_STAGE ") else "", text)
+        elif self.job not in ("scan", "recheck"):
+            del self.buffer[:-4096]
+
+    def error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.done(1, QProcess.ExitStatus.CrashExit)
+
+    def done(self, code, status):
+        self.drain()
+        job, self.job = self.job, ""
+        success = code == 0 and status == QProcess.ExitStatus.NormalExit
+        if job == "install":
+            if self.buffer:
+                self.progress.emit("", self.buffer.decode(errors="replace"))
+            if status == QProcess.ExitStatus.CrashExit:
+                self.progress.emit("", self.process.errorString())
+            self.finished.emit(success)
+        elif job in ("scan", "recheck"):
+            try:
+                items = json.loads(self.buffer) if success else None
+                if not isinstance(items, list):
+                    raise ValueError()
+            except ValueError:
+                self.problem.emit("Unable to read the drive list. Refresh to try again.")
+                return
+            if job == "scan":
+                self.rows = items
+                self.drives.emit(items)
+            elif any(item["identity"] == self.selected and not item["protectedMedia"] for item in items):
+                self.start("parted", "gparted", [self.selected["path"]])
+            else:
+                self.problem.emit("Drive changed or in use. Refresh the drive list.")
         else:
-            event.accept()
+            self.returned.emit()
+            if not success:
+                self.problem.emit("The requested action could not be completed.")
 
 
-app = QApplication(sys.argv)
-apply_appearance(app)
-window = Installer()
-window.show()
-sys.exit(app.exec())
+def main():
+    app = QGuiApplication(sys.argv[:1])
+    lock = QLockFile(os.path.join(os.environ["XDG_RUNTIME_DIR"], "glacier-installer.lock"))
+    if not lock.tryLock(0):
+        return 1
+    app.setApplicationName("Glacier Installer")
+    ui = Path(os.environ["GLACIER_UI"])
+    for font in ("Inter.ttf", "IBMPlexMono-Regular.ttf"):
+        QFontDatabase.addApplicationFont(str(ui / "assets" / font))
+    app.setFont(QFont("Inter"))
+    live = Live(os.environ["NIXOS_INSTALLATION_BACKEND"])
+    engine = QQmlApplicationEngine()
+    engine.setInitialProperties({"capturing": False, "failDemo": False, "live": live})
+    engine.load(QUrl.fromLocalFile(str(ui / "Main.qml")))
+    if not engine.rootObjects():
+        return 1
+    window: QQuickWindow = engine.rootObjects()[0]
+    window.showFullScreen()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

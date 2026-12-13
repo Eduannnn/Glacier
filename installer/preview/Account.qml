@@ -2,11 +2,12 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// Temporary step required by the current installer. All credentials stay
-// within this component and are discarded when the preview leaves the page.
+// Temporary account step. The live bridge retains credentials only through review.
 Column {
     id: form
     required property bool sample
+    property bool production: false
+    function save(bridge) { bridge.remember(user.text, password.text) }
     readonly property string hint: {
         if (!/^[a-z][a-z0-9_-]{0,30}$/.test(user.text) || user.text.startsWith("systemd-") || user.text === "root")
             return "Choose a lowercase username starting with a letter."
@@ -26,7 +27,7 @@ Column {
         fillMode: Image.PreserveAspectFit
     }
     Copy {width: parent.width; heading: true; text: "Create a local account"}
-    Copy {width: parent.width; text: "Use sample details for this preview."}
+    Copy {width: parent.width; text: form.production ? "This account will administer your Glacier installation." : "Use sample details for this preview."}
     GridLayout {
         anchors.horizontalCenter: parent.horizontalCenter
         columns: 2
