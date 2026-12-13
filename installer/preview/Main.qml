@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Window
+import "Storage.js" as Storage
 
 Window {
     id: app
@@ -18,6 +19,7 @@ Window {
     property var disk: simulation.disks[Math.max(0, destination)]
     property string eraseText: ""
     property bool showLog: false
+    readonly property bool toolDialog: page === "parted" && content.item !== null && content.item.editing === true
     readonly property bool busy: page === "installing"
     readonly property real factor: Math.min(width / 1060, height / 820, Math.max(0.82, height / 855))
     readonly property var tools: [
@@ -44,14 +46,14 @@ Window {
     function back() {
         if (busy) return
         const index = sequence.indexOf(page)
-        if (page === "repair") page = "mode"
+        if (page === "parted") content.item.requestClose()
+        else if (page === "repair") page = "mode"
         else if (index > 0) page = sequence[index - 1]
         else if (page === "menu") close()
         else menu()
     }
     function next() {
-        if (["terminal", "parted"].includes(page)) menu()
-        else if (page === "menu") page = ["welcome", "parted", "desktop", "terminal"][chosen]
+        if (page === "menu") page = ["welcome", "parted", "desktop", "terminal"][chosen]
         else if (page === "mode" && mode === 1) page = "repair"
         else if (page === "review" && proceed.enabled) ask("Erase and Install")
         else if (page === "complete") ask("Restart")
@@ -65,7 +67,7 @@ Window {
         dialog.danger = action === "Erase and Install"
         if (dialog.danger) {
             dialog.heading = "Erase " + disk.model + "?"
-            dialog.message = "This would permanently delete all partitions and files on " + disk.size +
+            dialog.message = "This would permanently delete all partitions and files on " + Storage.capacity(disk.mb) +
                     " (/dev/" + disk.path + "). This preview only simulates the installation."
         } else {
             dialog.heading = action === "Restart" ? "Restart this computer?" : "Shut down this computer?"
@@ -84,7 +86,10 @@ Window {
         if (["shutdown", "restart", "power"].includes(name)) page = "menu"
         else if (name === "confirm") page = "review"
         else if (name === "log") page = "installing"
-        else page = name
+        else if (name.startsWith("parted-")) {
+            page = "parted"
+            content.item.preview(name)
+        } else page = name
         if (name === "power") powerMenu.open()
         if (name === "shutdown") ask("Shut Down")
         if (name === "restart") ask("Restart")
@@ -94,12 +99,12 @@ Window {
         if (page !== "review") eraseText = ""
         powerMenu.close()
         if (capturing) return
-        panel.forceActiveFocus()
+        if (page !== "terminal") panel.forceActiveFocus()
         fade.restart()
     }
-    Shortcut {sequence: "Escape"; enabled: !dialog.opened && !powerMenu.opened; onActivated: app.back()}
+    Shortcut {sequence: "Escape"; enabled: app.page !== "terminal" && !dialog.opened && !powerMenu.opened && !app.toolDialog; onActivated: app.back()}
     Shortcut {sequence: "Ctrl+Q"; onActivated: app.close()}
-    Shortcut {sequence: "F10"; enabled: !app.busy && !dialog.opened; onActivated: powerMenu.open()}
+    Shortcut {sequence: "F10"; enabled: !app.busy && !dialog.opened && !app.toolDialog && app.page !== "terminal"; onActivated: powerMenu.open()}
     Shortcut {sequence: "Ctrl+F"; enabled: app.busy; onActivated: simulation.fail = true}
     Image {
         anchors.fill: parent
@@ -110,10 +115,10 @@ Window {
     Card {
         id: panel
         anchors.centerIn: parent
-        width: app.page === "parted" || app.page === "terminal" ? 812 : 648
-        height: 536
+        width: app.page === "parted" ? 960 : 648
+        height: app.page === "parted" ? 602 : 536
         scale: app.factor
-        visible: app.page !== "desktop"
+        visible: !["desktop", "terminal"].includes(app.page)
         focus: true
         Keys.onPressed: event => {
             const enter = [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)
@@ -135,8 +140,8 @@ Window {
         Loader {
             id: content
             anchors.fill: parent
-            anchors.margins: 24
-            anchors.bottomMargin: 84
+            anchors.margins: app.page === "parted" ? 1 : 24
+            anchors.bottomMargin: app.page === "parted" ? 1 : 84
             sourceComponent: {
                 switch (app.page) {
                 case "menu": return mainMenu
@@ -146,7 +151,7 @@ Window {
                 case "disks": return disks
                 case "account": return account
                 case "review": return review
-                case "terminal": return terminal
+                case "terminal": return null
                 case "parted": return parted
                 case "desktop": return null
                 default: return status
@@ -167,7 +172,7 @@ Window {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 25
-            visible: !app.busy && app.page !== "desktop"
+            visible: !app.busy && !["desktop", "parted", "terminal"].includes(app.page)
             primary: true
             danger: app.page === "review"
             text: {
@@ -175,7 +180,6 @@ Window {
                 case "review": return "Erase and Install…"
                 case "complete": return "Restart…"
                 case "repair": case "error": return "Main Menu"
-                case "parted": case "terminal": return "Close"
                 default: return "Continue"
                 }
             }
@@ -285,8 +289,8 @@ Window {
     Component {
         id: disks
         Column {
-            topPadding: 7
-            spacing: 20
+            topPadding: 4
+            spacing: 16
             Header {title: "Choose a destination"; subtitle: "Glacier will use the entire drive you select."}
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -303,10 +307,16 @@ Window {
                     }
                 }
             }
+            PartitionMap {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 562
+                parts: app.disk.parts
+                visible: app.destination >= 0
+            }
             Copy {
                 width: parent.width
-                text: app.destination < 0 ? "Select a drive to see its partitions." : app.disk.layout
-                font.pixelSize: 14
+                visible: app.destination < 0
+                text: "Select a drive to see what’s on it."
             }
         }
     }
@@ -317,8 +327,8 @@ Window {
     Component {
         id: review
         Column {
-            topPadding: 10
-            spacing: 18
+            topPadding: 4
+            spacing: 13
             Header {title: "Review your installation"}
             Row {
                 spacing: 20
@@ -327,19 +337,22 @@ Window {
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 5
-                    Copy {text: app.disk.model + "  ·  " + app.disk.size; heading: true; font.pixelSize: 19}
+                    Copy {text: app.disk.model + "  ·  " + Storage.capacity(app.disk.mb); heading: true; font.pixelSize: 19}
                     Copy {text: "/dev/" + app.disk.path + "  ·  " + app.disk.system}
                 }
             }
-            Copy {
-                width: parent.width
-                text: app.disk.layout
+            PartitionMap {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 530
+                parts: app.disk.parts
             }
             Copy {
                 width: parent.width - 110
                 anchors.horizontalCenter: parent.horizontalCenter
                 color: "#ffb1a9"
-                text: "Installing Glacier will erase every partition and file on this drive. You can’t undo this."
+                text: app.disk.parts.some(part => part.number)
+                      ? "Installing Glacier will erase all the partitions shown above, including your files. You can’t undo this."
+                      : "Glacier will use this entire drive. Formatting it can’t be undone."
             }
             Copy {width: parent.width; text: "Type ERASE " + app.disk.path + " to confirm."}
             Field {
@@ -406,123 +419,17 @@ Window {
             }
         }
     }
-    Component {
-        id: terminal
-        Column {
-            spacing: 14
-            Copy {width: parent.width; text: "Terminal"; heading: true; font.pixelSize: 21}
-            Rectangle {
-                width: parent.width
-                height: 383
-                radius: 10
-                color: "#11171c"
-                id: terminalPanel
-                property string history: "Glacier live session  ·  Terminal preview\nType help to list sample commands.\n\n" +
-                                         (app.capturing ? "glacier@live  ~  $ lsblk\n" + simulation.disks.map(d => d.path + "  " + d.size + "  " + d.model).join("\n") + "\n" : "")
-                ScrollView {
-                    id: scroll
-                    anchors.fill: parent
-                    anchors.margins: 18
-                    contentWidth: availableWidth
-                    Column {
-                        width: scroll.availableWidth
-                        Text {
-                            width: parent.width
-                            font.family: "IBM Plex Mono"
-                            font.pixelSize: 15
-                            textFormat: Text.PlainText
-                            wrapMode: Text.WrapAnywhere
-                            color: "#d9e3ed"
-                            text: terminalPanel.history
-                        }
-                        Row {
-                            Copy {text: "glacier@live  ~  $ "; color: "#b9eff6"; font.family: "IBM Plex Mono"}
-                            TextInput {
-                                id: command
-                                width: 490
-                                font.pixelSize: 15
-                                font.family: "IBM Plex Mono"
-                                color: "#f4f8ff"
-                                clip: true
-                                maximumLength: 80
-                                Accessible.name: "Sample command"
-                                Component.onCompleted: Qt.callLater(() => command.forceActiveFocus())
-                                onAccepted: {
-                                    let answer = "Unknown sample command. Type help."
-                                    if (text === "exit") {app.menu(); return}
-                                    if (text === "help") answer = "help   lsblk   whoami   clear   exit"
-                                    if (text === "whoami") answer = "glacier"
-                                    if (text === "lsblk") answer = simulation.disks.map(d => d.path + "  " + d.size + "  " + d.model).join("\n")
-                                    terminalPanel.history = text === "clear" ? "" :
-                                        (terminalPanel.history + "glacier@live  ~  $ " + text + "\n" + answer + "\n").split("\n").slice(-17).join("\n")
-                                    text = ""
-                                    Qt.callLater(() => scroll.contentItem.contentY = Math.max(0, scroll.contentHeight - scroll.availableHeight))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    TerminalWindow {
+        host: app
+        disks: simulation.disks
+        visible: app.page === "terminal"
+        onDismissed: app.menu()
     }
     Component {
         id: parted
-        Column {
-            spacing: 20
-            property int selected: 0
-            id: diskBrowser
-            Copy {width: parent.width; text: "Parted"; heading: true; font.pixelSize: 22}
-            Row {
-                spacing: 20
-                Column {
-                    spacing: 5
-                    Repeater {
-                        model: simulation.disks
-                        GlacierButton {
-                            required property int index
-                            required property var modelData
-                            width: 210
-                            height: 56
-                            primary: diskBrowser.selected === index
-                            text: modelData.model
-                            onClicked: diskBrowser.selected = index
-                        }
-                    }
-                }
-                Column {
-                    id: partitionPanel
-                    property var device: simulation.disks[diskBrowser.selected]
-                    width: 520
-                    spacing: 19
-                    Row {
-                        spacing: 16
-                        Image {width: 80; height: 80; sourceSize.width: 192; source: diskBrowser.selected === 2 ? "assets/usb.svg" : "assets/drive.svg"}
-                        Column {
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 5
-                            Copy {heading: true; text: partitionPanel.device.model; font.pixelSize: 21}
-                            Copy {text: partitionPanel.device.size + "  ·  /dev/" + partitionPanel.device.path}
-                        }
-                    }
-                    Rectangle {
-                        width: parent.width
-                        height: 20
-                        radius: 5
-                        color: diskBrowser.selected === 1 ? "#444c55" : "#86c9da"
-                        Rectangle {visible: diskBrowser.selected === 0; width: 6; height: parent.height; color: "#7a8ef1"}
-                        Rectangle {visible: diskBrowser.selected === 0; anchors.right: parent.right; width: 8; height: parent.height; color: "#a3eaca"}
-                    }
-                    Repeater {
-                        model: partitionPanel.device.layout.split("     /     ")
-                        Copy {required property string modelData; text: modelData}
-                    }
-                    Copy {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignLeft
-                        text: partitionPanel.device.protectedMedia ? "The installation USB is protected." : "Read-only preview. Disk operations are disabled."
-                    }
-                }
-            }
+        DiskUtility {
+            disks: simulation.disks
+            onDismissed: app.menu()
         }
     }
     AbstractButton {

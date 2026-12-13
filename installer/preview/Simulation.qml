@@ -1,11 +1,8 @@
 import QtQuick
+import "Storage.js" as Storage
 QtObject {
     id: demo
-    readonly property var disks: [
-        {model:"Samsung 980 Pro", size:"1 TB", path:"nvme0n1", system:"Windows 11", layout:"EFI  ·  FAT32     /     Windows  ·  NTFS     /     Recovery  ·  NTFS"},
-        {model:"Crucial MX500", size:"500 GB", path:"sda", system:"Empty disk", layout:"No partitions found"},
-        {model:"SanDisk Ultra", size:"32 GB", path:"sdb", system:"Glacier USB", layout:"Glacier  ·  ISO 9660", protectedMedia:true}
-    ]
+    readonly property var disks: Storage.devices()
     readonly property var stages: ["Preparing installation…", "Creating partitions…", "Formatting the drive…",
                                     "Installing Glacier…", "Setting up startup files…", "Finishing installation…"]
     property int stage: 0

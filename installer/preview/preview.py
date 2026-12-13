@@ -3,8 +3,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QTimer, QUrl
-from PyQt6.QtGui import QFont, QFontDatabase, QGuiApplication
+from PyQt6.QtCore import QTimer, QUrl, QRectF
+from PyQt6.QtGui import QFont, QFontDatabase, QGuiApplication, QPainter, QPainterPath
 from PyQt6.QtQml import QQmlApplicationEngine
 from PyQt6.QtQuick import QQuickWindow
 
@@ -18,6 +18,7 @@ parser.add_argument("--capture", type=Path, help="Save the design review screens
 args = parser.parse_args()
 width, height = map(int, args.size.split("x"))
 app = QGuiApplication(sys.argv[:1])
+QQuickWindow.setDefaultAlphaBuffer(True)
 app.setApplicationName("Glacier Installer Preview")
 QFontDatabase.addApplicationFont(str(ROOT / "assets/Inter.ttf"))
 QFontDatabase.addApplicationFont(str(ROOT / "assets/IBMPlexMono-Regular.ttf"))
@@ -36,18 +37,34 @@ if args.capture:
     screens = iter([
         "menu", "power", "shutdown", "restart", "welcome", "mode", "repair",
         "disks", "account", "review", "confirm",
-        "installing", "log", "error", "complete", "terminal", "parted", "desktop"
+        "installing", "log", "error", "complete", "terminal", "parted", "desktop",
+        "parted-new", "parted-format", "parted-usb"
     ])
 
     def advance():
         name = next(screens, None)
         if name is None:
-            app.quit()
+            app.exit(0)
             return
         window.reviewScreen(name)
 
         def capture():
             image = window.grabWindow()
+
+            if name == "terminal":
+                # The software renderer returns an opaque rectangle for a
+                # separate window. Composite only its rounded surface.
+                terminal = next(win for win in app.topLevelWindows()
+                                if win.objectName() == "terminalWindow")
+                bounds = QRectF(terminal.geometry().translated(-window.position()))
+                radius = terminal.property("cornerRadius")
+                clip = QPainterPath()
+                clip.addRoundedRect(bounds, radius, radius)
+                painter = QPainter(image)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setClipPath(clip)
+                painter.drawImage(bounds.topLeft(), terminal.grabWindow())
+                painter.end()
             if image.isNull() or not image.save(str(args.capture / f"{name}.png")):
                 app.exit(2)
                 return

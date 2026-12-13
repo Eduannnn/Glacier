@@ -1,13 +1,14 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import "Storage.js" as Storage
 AbstractButton {
     id: tile
     required property var disk
     property bool selected: false
     enabled: !disk.protectedMedia
     implicitWidth: 178
-    implicitHeight: 202
-    Accessible.name: disk.model + ", " + disk.size + ", " + disk.path
+    implicitHeight: 182
+    Accessible.name: disk.model + ", " + Storage.capacity(disk.mb) + ", " + disk.path
     background: Rectangle {
         radius: 14
         color: tile.selected ? "#37494f" : tile.hovered && tile.enabled ? "#343a41" : "#20242a"
@@ -15,18 +16,18 @@ AbstractButton {
         border.width: tile.visualFocus ? 3 : 1
     }
     contentItem: Column {
-        topPadding: 11
+        topPadding: 8
         spacing: 5
         Image {
             anchors.horizontalCenter: parent.horizontalCenter
             source: tile.enabled ? "assets/drive.svg" : "assets/usb.svg"
             sourceSize.width: 192
-            width: 78
-            height: 78
+            width: 66
+            height: 66
             mipmap: true
         }
         Copy {width: parent.width; text: tile.disk.model; heading: true; font.pixelSize: 15}
-        Copy {width: parent.width; text: tile.disk.size; font.pixelSize: 14}
+        Copy {width: parent.width; text: Storage.capacity(tile.disk.mb); font.pixelSize: 14}
         Copy {width: parent.width; text: "/dev/" + tile.disk.path; font.pixelSize: 13}
         Copy {
             width: parent.width
